@@ -297,11 +297,14 @@ function EntryGatingTester() {
             </div>
           </div>
 
-          {!res.gatingEnabled ? (
-            <div className="rounded-md border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900">
-              {t('Entry gating is off — every registered DRep can join right now, so there is nothing to check.')}
+          {/* Gating off → still show how the DRep would measure against the saved gates (a what-if),
+              prefaced by a note that no gate is live right now. Gating on → the result is the live check. */}
+          {res.hypothetical ? (
+            <div className="rounded-md border border-sky-300 bg-sky-50 px-3 py-2 text-sm text-sky-800 dark:border-sky-800 dark:bg-sky-950/30 dark:text-sky-200">
+              {t('Entry gating is currently off, so every registered DRep can join right now. Below is how this DRep would measure against the gates you have configured, if you switched gating on.')}
             </div>
-          ) : (
+          ) : null}
+          {res.requirements.length ? (
           <div
             className={`rounded-md border px-3 py-2 text-sm ${
               res.eligible
@@ -327,7 +330,7 @@ function EntryGatingTester() {
               ))}
             </ul>
           </div>
-          )}
+          ) : null}
         </div>
       ) : null}
     </div>

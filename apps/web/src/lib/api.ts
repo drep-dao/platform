@@ -598,6 +598,9 @@ export interface EntryTestResult {
   name?: string;
   image?: string;
   gatingEnabled: boolean;
+  /** True when gating is currently OFF — the requirements are then a what-if measured against the
+   *  saved gates, not a live admission check. */
+  hypothetical: boolean;
   eligible: boolean;
   requirements: { group: 'power' | 'activity'; label: string; met: boolean; detail: string }[];
 }

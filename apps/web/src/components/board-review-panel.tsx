@@ -129,6 +129,10 @@ export function BoardReviewPanel({ history = false }: { history?: boolean }) {
               <li key={a.drepId} className={`rounded-md border border-neutral-200 p-3 text-sm dark:border-neutral-800 ${done ? 'opacity-70' : ''}`}>
                 <div className="flex items-center gap-2">
                   <span className="font-medium">{a.displayName ?? t('(no name)')}</span>
+                  {/* Kind label so a card reads as a DRep application at a glance, next to the Expert panel. */}
+                  <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:bg-sky-950 dark:text-sky-300">
+                    {t('DRep')}
+                  </span>
                   {done ? (
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${

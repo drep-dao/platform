@@ -1301,6 +1301,7 @@ export class DrepService {
     name?: string;
     image?: string;
     gatingEnabled: boolean;
+    hypothetical: boolean;
     eligible: boolean;
     requirements: { group: 'power' | 'activity'; label: string; met: boolean; detail: string }[];
   }> {
@@ -1326,10 +1327,15 @@ export class DrepService {
     const requirePower = bool('ENTRY_REQUIRE_VOTING_POWER');
     const requireActivity = bool('ENTRY_REQUIRE_ACTIVITY');
     const gatingEnabled = requirePower || requireActivity;
+    // When gating is OFF every registered DRep joins immediately — but the board still wants to see
+    // how a given DRep *would* measure up if they switched gating on. So with gating off we evaluate
+    // BOTH gates against the currently saved thresholds and flag the result as hypothetical.
+    const hypothetical = !gatingEnabled;
+    const evalPower = requirePower || hypothetical;
+    const evalActivity = requireActivity || hypothetical;
     const requirements: { group: 'power' | 'activity'; label: string; met: boolean; detail: string }[] = [];
-    if (!gatingEnabled) return { drepId, name, image, gatingEnabled, eligible: true, requirements };
 
-    if (requirePower) {
+    if (evalPower) {
       const minOwn = num('MIN_OWN_VOTING_POWER_ADA');
       const minDelegs = num('MIN_DELEGATORS');
       const minStake = num('MIN_DELEGATOR_STAKE_ADA');
@@ -1347,7 +1353,7 @@ export class DrepService {
       });
     }
 
-    if (requireActivity) {
+    if (evalActivity) {
       const window = num('MINIMUM_VOTES_CASTED');
       const activityPct = num('MINIMUM_DREP_ACTIVITY');
       const onlyRationale = bool('ONLY_VOTES_WITH_RATIONALE');
@@ -1364,7 +1370,7 @@ export class DrepService {
       });
     }
 
-    return { drepId, name, image, gatingEnabled, eligible: requirements.every((r) => r.met), requirements };
+    return { drepId, name, image, gatingEnabled, hypothetical, eligible: requirements.every((r) => r.met), requirements };
   }
 }
 

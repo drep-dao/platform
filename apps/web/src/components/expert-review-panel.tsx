@@ -46,6 +46,10 @@ export function ExpertReviewPanel({ history = false }: { history?: boolean }) {
             <li key={a.id} className={`rounded-md border border-neutral-200 p-3 text-sm dark:border-neutral-800 ${a.approved ? 'opacity-70' : ''}`}>
               <div className="flex items-center gap-2">
                 <span className="font-medium">{a.displayName}</span>
+                {/* Kind label so a card reads as an Expert application at a glance, next to the DRep panel. */}
+                <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:bg-violet-950 dark:text-violet-300">
+                  {t('Expert')}
+                </span>
                 {a.approved ? (
                   <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
                     ✓ {t('APPROVED')}

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { eventsApi, publicApi, internalProposalsApi, type PublicOverview, type ScheduledEvent, type InternalProposalSummary } from '@/lib/api';
 import { useT } from '@/lib/prefs-context';
 import { card } from '@/lib/ui';
+import { zonedToUtc } from '@/lib/meeting-time';
 
 /**
  * §cal — Calendar. Shows all upcoming events on a Google-Calendar-style grid: the one-off events
@@ -47,8 +48,11 @@ function buildOccurrences(events: ScheduledEvent[], ov: PublicOverview | null, p
     const [eh, em] = mt.end.split(':').map(Number);
     for (let d = new Date(rangeStart); d < rangeEnd; d = addDays(d, 1)) {
       if (d.getDay() !== mt.weekday) continue;
-      const start = new Date(d); start.setHours(sh || 0, sm || 0, 0, 0);
-      const end = new Date(d); end.setHours(eh || 0, em || 0, 0, 0);
+      // The meeting's HH:MM is wall-clock in mt.tz (e.g. Europe/Prague), so resolve the absolute
+      // instant through that zone — never the viewer's local zone — then fmtTime renders it in the
+      // viewer's zone with the correct label (matching the landing countdown).
+      const start = new Date(zonedToUtc(d.getFullYear(), d.getMonth(), d.getDate(), sh || 0, sm || 0, mt.tz));
+      const end = new Date(zonedToUtc(d.getFullYear(), d.getMonth(), d.getDate(), eh || 0, em || 0, mt.tz));
       if (end < now) continue; // future only
       out.push({ id: `rec:${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, title: 'Regular meeting', description: ov?.meetingSchedule ?? '', url: mUrl, start, end, recurring: true });
     }

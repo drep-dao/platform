@@ -4,6 +4,7 @@ import { useEffect, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { publicApi, eventsApi, type PublicOverview, type ActiveVote, type ScheduledEvent } from '@/lib/api';
 import { usePrefs } from '@/lib/prefs-context';
 import { brand } from '@/lib/brand';
+import { zonedToUtc } from '@/lib/meeting-time';
 import { DonateDialog } from './donate-dialog';
 
 /** ₳ with thousands separators; em-dash when the value is unknown (chain hiccup). */
@@ -355,22 +356,6 @@ function VoteBar({ v, t, onOpen, badge }: { v: ActiveVote; t: (s: string) => str
 }
 
 type MeetingTimeT = { weekday: number; start: string; end: string; tz: string };
-
-// Offset (ms) of an IANA timezone relative to UTC at a given instant — the standard
-// "format in the zone, reparse as local, take the difference" trick (no tz library).
-function tzOffsetMs(tz: string, at: Date): number {
-  const utc = new Date(at.toLocaleString('en-US', { timeZone: 'UTC' }));
-  const loc = new Date(at.toLocaleString('en-US', { timeZone: tz }));
-  return loc.getTime() - utc.getTime();
-}
-
-// UTC epoch (ms) of the instant whose wall-clock time in `tz` is y-mo(0-based)-d h:mi.
-function zonedToUtc(y: number, mo: number, d: number, h: number, mi: number, tz: string): number {
-  const guess = Date.UTC(y, mo, d, h, mi, 0);
-  const off = tzOffsetMs(tz, new Date(guess));
-  // One refinement so occurrences right at a DST boundary land on the correct instant.
-  return guess - tzOffsetMs(tz, new Date(guess - off));
-}
 
 // Start/end epoch (ms) of the meeting occurrence that is current or next, relative to `now`.
 function nextMeeting(now: number, m: MeetingTimeT): { start: number; end: number } {

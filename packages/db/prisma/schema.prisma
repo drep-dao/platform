@@ -1129,6 +1129,27 @@ model ProposalCheckResult {
   @@map("proposal_check_result")
 }
 
+// §additional-resource — a GitHub repo an admin attaches to an on-chain proposal AFTER the fact, to
+// retrospectively check delivery (did the team ship what the budget promised a year ago?). It is NOT a
+// link in the on-chain proposal, so it NEVER feeds the proposal score — it is shown separately as an
+// "Additional resource" with a last-12-months repo analysis (team size + effort + a plain-text summary).
+model ProposalAdditionalResource {
+  id          String    @id @default(uuid()) @db.Uuid
+  govActionId String    @map("gov_action_id") // the on-chain proposal this repo is attached to
+  repoUrl     String    @map("repo_url") // the GitHub repository URL
+  label       String    @default("Additional resource")
+  status      String    @default("PENDING") // PENDING | READY | FAILED
+  analysis    Json? // { github stats, periodLabel, commitsAnalyzed, summary, model }
+  error       String?   @db.Text // failure reason when status = FAILED
+  addedBy     String?   @map("added_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  analyzedAt  DateTime? @map("analyzed_at") @db.Timestamptz(6)
+
+  @@unique([govActionId, repoUrl])
+  @@index([govActionId, createdAt(sort: Desc)])
+  @@map("proposal_additional_resource")
+}
+
 // Public paid proposal-scan: a submitter pays a fee in ADA to run the proposal-checker engine on a
 // DRAFT proposal (pasted CIP-108 fields) BEFORE submitting it on-chain. Keyed by the connected wallet
 // so a returning wallet sees its past scans. One payment = one scan (fee_tx_hash is unique). The

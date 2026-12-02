@@ -6,7 +6,7 @@ import { CurrentUser, type AuthContext } from '../auth/current-user.decorator';
 import { RateLimit } from '../common/rate-limit/rate-limit.decorator';
 import { ProposalCheckerService } from './proposal-checker.service';
 import { AiError } from './ai.service';
-import { CreateLinkDto, CreatePublicScanDto, CreateRuleDocDto, CreateUploadDto, EditPublicScanDto, GenerateTierDto, GovActionTitlesDto, MyScansDto, ProbeLinksDto, PublicScanTxDto, ScoreDto, SetActiveDto, TemplateTiersDto, UpdateAiDto, UpdatePublicScanDto } from './dto';
+import { AddAdditionalResourceDto, CreateLinkDto, CreatePublicScanDto, CreateRuleDocDto, CreateUploadDto, EditPublicScanDto, GenerateTierDto, GovActionTitlesDto, MyScansDto, ProbeLinksDto, PublicScanTxDto, ScoreDto, SetActiveDto, TemplateTiersDto, UpdateAiDto, UpdatePublicScanDto } from './dto';
 
 /** Map a typed AI failure to an HTTP status + { code, message } the frontend can show plainly. */
 function aiHttp(e: unknown): never {
@@ -278,6 +278,31 @@ export class ProposalCheckerController {
   @UseGuards(JwtAuthGuard, BoardGuard)
   deleteResult(@Param('id') id: string) {
     return this.svc.deleteResult(id);
+  }
+
+  // ── additional resources (retrospective delivery review; board-managed, publicly visible) ───────
+  @Get('additional-resources/:govActionId')
+  @UseGuards(OptionalJwtAuthGuard)
+  listAdditionalResources(@Param('govActionId') govActionId: string) {
+    return this.svc.listAdditionalResources(govActionId);
+  }
+
+  @Post('additional-resources')
+  @UseGuards(JwtAuthGuard, BoardGuard)
+  addAdditionalResource(@CurrentUser() ctx: AuthContext, @Body() dto: AddAdditionalResourceDto) {
+    return this.svc.addAdditionalResource(dto.govActionId, dto.repoUrl, ctx.userId);
+  }
+
+  @Post('additional-resources/:id/reanalyze')
+  @UseGuards(JwtAuthGuard, BoardGuard)
+  reanalyzeAdditionalResource(@Param('id') id: string) {
+    return this.svc.requestReanalyze(id);
+  }
+
+  @Delete('additional-resources/:id')
+  @UseGuards(JwtAuthGuard, BoardGuard)
+  removeAdditionalResource(@Param('id') id: string) {
+    return this.svc.removeAdditionalResource(id);
   }
 
   @Post('check-now')

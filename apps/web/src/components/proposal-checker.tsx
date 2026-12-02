@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   proposalCheckerApi as api,
   ruleDocumentsApi,
@@ -22,6 +22,8 @@ import {
   type PcScanList,
   type PcEvidenceItem,
   type PcSource,
+  type PcAdditionalResource,
+  type PcRepoGithub,
   type RuleDocSummary,
 } from '@/lib/api';
 import { useT } from '@/lib/prefs-context';
@@ -369,7 +371,7 @@ function ScoredList({ results, actions, templates, framework }: { results: PcRes
               </button>
               {open === r.id ? (
                 <div className="mt-2 space-y-2">
-                  <ResultCard r={r} framework={framework} />
+                  <ResultCard r={r} framework={framework} additionalFor={r.govActionId} />
                   <ProposalDetail proposalId={r.govActionId} />
                 </div>
               ) : null}
@@ -1175,8 +1177,179 @@ function SourcesPanel({ sources }: { sources?: PcSource[] | null }) {
   );
 }
 
+/** Repo activity stats (reused shape from the source scanner) for one attached resource. */
+function RepoStats({ g }: { g: PcRepoGithub }) {
+  const t = useT();
+  return (
+    <div className="space-y-1 text-xs text-neutral-600 dark:text-neutral-400">
+      <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+        {g.language ? <span>{g.language}</span> : null}
+        {g.stars != null ? <span>★ {g.stars}</span> : null}
+        {g.contributors != null ? <span>{g.contributors} {t('contributors (all time)')}</span> : null}
+        {g.commits != null ? <span>{g.commits} {t('commits')}</span> : null}
+      </div>
+      {g.effort ? <div><span className="font-medium text-neutral-500">{t('Team (last 52 weeks):')}</span> {g.effort}</div> : null}
+      {g.participation ? <div className="first-letter:uppercase">{g.participation}</div> : null}
+      {g.topContributors?.length ? (
+        <div>
+          <span className="font-medium text-neutral-500">{t('Top contributors:')}</span>{' '}
+          {g.topContributors.map((c, i) => <span key={c.login}>{i ? ', ' : ''}{c.login} ({c.commits}, {c.effort})</span>)}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** The plain-language delivery summary — three known headings rendered bold, paragraphs preserved. */
+function DeliverySummary({ text }: { text: string }) {
+  const headings = ['team and effort', 'what was done', 'overall'];
+  const blocks = text.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+  return (
+    <div className="space-y-1.5 text-sm text-neutral-700 dark:text-neutral-300">
+      {blocks.map((b, i) => {
+        const firstLine = b.split('\n')[0].trim();
+        if (headings.includes(firstLine.toLowerCase().replace(/[:：]$/, ''))) {
+          const rest = b.slice(firstLine.length).trim();
+          return (
+            <div key={i}>
+              <div className="font-semibold text-neutral-800 dark:text-neutral-200">{firstLine.replace(/[:：]$/, '')}</div>
+              {rest ? <p className="whitespace-pre-line">{rest}</p> : null}
+            </div>
+          );
+        }
+        return <p key={i} className="whitespace-pre-line">{b}</p>;
+      })}
+    </div>
+  );
+}
+
+/** "Additional resources": GitHub repos an admin attached to a proposal for retrospective delivery
+ *  review. NOT part of the score (they are not on-chain links). DReps see ready analyses read-only;
+ *  board members can add, re-run or remove them. */
+function AdditionalResources({ govActionId, manage = false }: { govActionId: string; manage?: boolean }) {
+  const t = useT();
+  const [rows, setRows] = useState<PcAdditionalResource[] | null>(null);
+  const [repoUrl, setRepoUrl] = useState('');
+  const [busy, setBusy] = useState<string | null>(null); // 'add' | resource id
+  const [err, setErr] = useState<string | null>(null);
+  const pollsRef = useRef(0);
+
+  const load = useCallback(() => {
+    api.additionalResources(govActionId).then(setRows).catch(() => setRows([]));
+  }, [govActionId]);
+  useEffect(load, [load]);
+
+  // While a resource is still analysing, poll until it settles (capped so a stuck row can't loop forever).
+  useEffect(() => {
+    if (!rows?.some((r) => r.status === 'PENDING')) { pollsRef.current = 0; return; }
+    if (pollsRef.current >= 60) return;
+    const h = setTimeout(() => { pollsRef.current += 1; load(); }, 3000);
+    return () => clearTimeout(h);
+  }, [rows, load]);
+
+  const visible = (rows ?? []).filter((r) => manage || r.status === 'READY');
+  // Read-only viewer with nothing ready yet → render nothing.
+  if (!manage && visible.length === 0) return null;
+
+  const add = async () => {
+    const url = repoUrl.trim();
+    if (!url || busy) return;
+    setErr(null); setBusy('add');
+    try {
+      const created = await api.addAdditionalResource(govActionId, url);
+      setRows((rs) => [created, ...(rs ?? []).filter((r) => r.id !== created.id)]);
+      setRepoUrl('');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : t('Could not add the repository.'));
+    } finally { setBusy(null); }
+  };
+  const reanalyze = async (id: string) => {
+    setErr(null); setBusy(id);
+    try {
+      const updated = await api.reanalyzeAdditionalResource(id);
+      setRows((rs) => (rs ?? []).map((r) => (r.id === id ? updated : r)));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : t('Could not re-run the analysis.'));
+    } finally { setBusy(null); }
+  };
+  const remove = async (id: string) => {
+    setErr(null); setBusy(id);
+    try {
+      await api.removeAdditionalResource(id);
+      setRows((rs) => (rs ?? []).filter((r) => r.id !== id));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : t('Could not remove the resource.'));
+    } finally { setBusy(null); }
+  };
+
+  return (
+    <div className="rounded-md border border-sky-200 bg-sky-50/40 dark:border-sky-900 dark:bg-sky-950/20">
+      <div className="border-b border-sky-200 px-3 py-2 dark:border-sky-900">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold">{t('Additional resources')}</span>
+          <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-sky-700 dark:bg-sky-950 dark:text-sky-300">{t('not part of the score')}</span>
+        </div>
+        <p className="mt-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+          {t('Repositories added by the Council to check, after the fact, whether the team delivered what the proposal promised. These were not links in the on-chain proposal, so they do not affect the score. Each shows the last 12 months: team size, how much people worked, and a plain-language summary of what was done.')}
+        </p>
+      </div>
+      <div className="space-y-2 p-3">
+        {err ? <div className="rounded bg-rose-50 px-2 py-1 text-xs text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">{err}</div> : null}
+        {visible.map((r) => {
+          const a = r.analysis;
+          return (
+            <div key={r.id} className="rounded-md border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-950">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:bg-sky-950 dark:text-sky-300">{r.label}</span>
+                <a href={safeHref(r.repoUrl)} target="_blank" rel="noreferrer" className="min-w-0 break-all text-sm font-medium text-sky-700 hover:underline dark:text-sky-400">{a?.github?.repo || r.repoUrl}</a>
+                {r.status !== 'READY' ? (
+                  <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${r.status === 'FAILED' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'}`}>
+                    {r.status === 'FAILED' ? t('analysis failed') : t('analysing…')}
+                  </span>
+                ) : null}
+                {manage ? (
+                  <span className="ml-auto flex shrink-0 gap-2">
+                    <button onClick={() => reanalyze(r.id)} disabled={!!busy}
+                      className="rounded border border-neutral-300 px-2 py-0.5 text-[11px] hover:bg-neutral-100 disabled:opacity-40 dark:border-neutral-700 dark:hover:bg-neutral-800">
+                      {busy === r.id ? t('Working…') : t('Re-analyse')}
+                    </button>
+                    <button onClick={() => remove(r.id)} disabled={!!busy}
+                      className="rounded border border-rose-300 px-2 py-0.5 text-[11px] text-rose-700 hover:bg-rose-50 disabled:opacity-40 dark:border-rose-900 dark:text-rose-300 dark:hover:bg-rose-950">
+                      {t('Remove')}
+                    </button>
+                  </span>
+                ) : null}
+              </div>
+              {r.status === 'FAILED' && r.error ? <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{r.error}</p> : null}
+              {a ? (
+                <div className="mt-2 space-y-2">
+                  {a.github ? <RepoStats g={a.github} /> : null}
+                  <div className="text-[11px] text-neutral-400">{t('Based on')} {a.commitsInYear} {t('commits in the')} {a.periodLabel}{a.commitsAnalyzed < a.commitsInYear ? ` (${a.commitsAnalyzed} ${t('most recent read')})` : ''}{a.model ? ` · ${a.model}` : ''}</div>
+                  {a.summary ? <DeliverySummary text={a.summary} /> : null}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+        {manage ? (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <input value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && repoUrl.trim()) add(); }}
+              placeholder="https://github.com/owner/repo"
+              className="min-w-0 flex-1 rounded-md border border-neutral-300 px-2 py-1 font-mono text-xs dark:border-neutral-700 dark:bg-neutral-900" />
+            <button onClick={add} disabled={busy === 'add' || !repoUrl.trim()}
+              className="rounded-md border border-sky-500 px-2.5 py-1 text-xs font-medium text-sky-700 hover:bg-sky-50 disabled:opacity-40 dark:text-sky-300 dark:hover:bg-sky-950">
+              {busy === 'add' ? t('Analysing… (this can take a moment)') : t('Add GitHub repo')}
+            </button>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 /** The three scoring dimensions as collapsible sections — Template, Triangle Forces, Cardano Vision 2030. */
-export function ResultCard({ r, framework, prepend }: { r: PcScored; framework?: PcReviewFramework | null; prepend?: React.ReactNode }) {
+export function ResultCard({ r, framework, prepend, additionalFor, manageAdditional }: { r: PcScored; framework?: PcReviewFramework | null; prepend?: React.ReactNode; additionalFor?: string; manageAdditional?: boolean }) {
   const t = useT();
   const fwName = framework?.title || 'Triangle Forces (adapted)';
   const fwAttribution = framework?.attribution || 'Framework adapted from the Triangle Forces Framework by Jürgen Proschinger.';
@@ -1205,6 +1378,7 @@ export function ResultCard({ r, framework, prepend }: { r: PcScored; framework?:
         <FindingsBody findings={visionFindings} radar attribution={t('Questions derived from the Cardano 2030 Strategy (Intersect Product Committee).')} />
       </DimSection>
       <SourcesPanel sources={r.sources} />
+      {additionalFor ? <AdditionalResources govActionId={additionalFor} manage={manageAdditional} /> : null}
     </div>
   );
 }
@@ -2270,7 +2444,7 @@ function ScoreRow({ action, result, templateId, framework, canScore, onChanged, 
       </div>
       {shown ? (
         <div className="space-y-2">
-          <ResultCard r={shown} framework={framework} />
+          <ResultCard r={shown} framework={framework} additionalFor={action.proposalId} manageAdditional />
           {shown.prompt || shown.response ? <ScoreLog prompt={shown.prompt ?? null} response={shown.response ?? null} /> : <ResultLogLoader id={shown.id} />}
         </div>
       ) : null}

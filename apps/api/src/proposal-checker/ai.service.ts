@@ -471,6 +471,19 @@ export class AiService {
     return { ok: true, model };
   }
 
+  /** Plain-language, DReps-friendly summary of a GitHub repository's last-12-months activity, for
+   *  retrospective delivery review (did the team ship what a budget promised?). Free text, not JSON. */
+  async summarizeRepoDelivery(prompt: string): Promise<{ text: string; model: string }> {
+    const key = await this.apiKey();
+    if (!key) throw new AiError('no_key', 'No API key is configured.');
+    const model = await this.model();
+    const resp = await this.chat(key, model, [{ role: 'user', content: prompt }], Math.max(await this.maxTokens(), 1200), false);
+    const choices = resp.choices as Array<{ message?: { content?: string } }> | undefined;
+    const text = (choices?.[0]?.message?.content ?? '').trim();
+    if (!text) throw new AiError('error', 'The AI returned an empty summary — try again.');
+    return { text, model };
+  }
+
   /** Compile a template's free text into a FIXED numbered requirement checklist (rubric), once, so every
    *  proposal is scored against the same items. Returns [{id, item}]; throws AiError if no key / unreadable. */
   async compileRubric(templateText: string): Promise<{ id: number; code: string; item: string }[]> {

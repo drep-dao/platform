@@ -70,6 +70,42 @@ function parseGithubRepo(raw: string): { owner: string; repo: string } | null {
   }
 }
 
+/** Build the prompt for the plain-language, DReps-friendly delivery summary of a repo's last 12 months. */
+function buildDeliveryPrompt(github: NonNullable<ScanSource['github']>, commitSubjects: string[], totalCommits: number): string {
+  const facts = [
+    `Repository: ${github.repo}`,
+    github.language ? `Primary language: ${github.language}` : '',
+    github.contributors != null ? `Total contributors (all time): ${github.contributors}` : '',
+    github.effort ? `Developer effort over the last 52 weeks (people by commits per active week): ${github.effort}` : '',
+    github.participation ? `Repository ${github.participation}` : '',
+    github.topContributors?.length
+      ? `Top contributors in the last year: ${github.topContributors.map((c) => `${c.login} (${c.commits} commits, ${c.effort})`).join(', ')}`
+      : '',
+    `Commits in the last 12 months: ${totalCommits}${commitSubjects.length < totalCommits ? ` (${commitSubjects.length} most recent sampled below)` : ''}`,
+  ].filter(Boolean).join('\n');
+  const log = commitSubjects.map((m) => `- ${m}`).join('\n');
+  return `You are helping Cardano DReps (governance voters who are NOT programmers) check whether a funded team actually DELIVERED what a treasury proposal promised about a year ago. You are given a GitHub repository's activity over the last 12 months. Write a short, plain-English report a non-technical reader can understand. Do NOT use jargon; briefly explain any technical term you must use.
+
+Use exactly these three sections, with these headings on their own line:
+
+Team and effort
+How many people worked on this repository in the last 12 months, and at what intensity (full-time, part-time, or occasionally). Base this on the effort figures and contributor list provided, and be concrete about the numbers.
+
+What was done
+In plain language, what the team actually worked on. Group the work into themes such as new features, maintenance and bug fixes, and infrastructure or documentation, and give a rough sense of how much effort went to each. Mention concrete, notable things that were built or changed, described in human terms.
+
+Overall
+One short paragraph a DRep can weigh against what the proposal promised: does this look like active, substantial development, light maintenance, or something in between? State only what the activity shows.
+
+Rules: base every statement on the data below. If the data is thin or missing, say so plainly rather than guessing — never invent facts. Keep the whole report under 300 words.
+
+REPOSITORY FACTS:
+${facts}
+
+COMMIT SUBJECTS (most recent first, one per line):
+${log || '(no commits found in the last 12 months)'}`;
+}
+
 /** Rewrite a "human" document URL (Google Docs/Sheets/Slides, Drive file) to a direct
  *  export/download URL, so fetch gets the document text instead of a JavaScript app shell.
  *  Returns the original URL unchanged for everything else. */
@@ -1034,6 +1070,145 @@ export class ProposalCheckerService {
       `Created: ${s('created_at')} · Last push: ${s('pushed_at')} · Archived: ${r.archived ? 'yes' : 'no'}`,
     ].filter(Boolean).join('\n');
     return { text: readme ? `${meta}\n\nREADME:\n${readme}` : meta, stats };
+  }
+
+  // ── additional resources (retrospective delivery review) ───────────────────────
+  // An admin attaches extra GitHub repos to an on-chain proposal AFTER the fact, to check whether the
+  // team delivered what the budget promised. These are NOT on-chain links, so they NEVER affect the
+  // proposal score — they are shown separately as "Additional resource" with a last-12-months analysis.
+
+  /** How many commit subjects to feed the delivery summary. */
+  private static readonly DELIVERY_COMMIT_CAP = 300;
+
+  private shapeResource(r: {
+    id: string; repoUrl: string; label: string; status: string; analysis: unknown;
+    error: string | null; createdAt: Date; analyzedAt: Date | null;
+  }) {
+    return {
+      id: r.id, repoUrl: r.repoUrl, label: r.label, status: r.status,
+      analysis: r.analysis as unknown, error: r.error, createdAt: r.createdAt, analyzedAt: r.analyzedAt,
+    };
+  }
+
+  /** Public (read-only): every additional resource on a proposal, newest first. The web hides
+   *  non-READY rows from non-board viewers; board sees PENDING/FAILED too. */
+  async listAdditionalResources(govActionId: string) {
+    const rows = await this.prisma.proposalAdditionalResource.findMany({
+      where: { govActionId }, orderBy: { createdAt: 'desc' },
+    });
+    return rows.map((r) => this.shapeResource(r));
+  }
+
+  /** Board: attach a GitHub repo to a proposal and analyse its last 12 months (synchronous — a few
+   *  GitHub calls + one AI summary). */
+  async addAdditionalResource(govActionId: string, repoUrl: string, userId: string | null) {
+    const id = (govActionId ?? '').trim();
+    if (!id) throw new BadRequestException('missing proposal id');
+    const url = (repoUrl ?? '').trim();
+    if (!parseGithubRepo(url)) throw new BadRequestException('enter a GitHub repository URL, e.g. https://github.com/owner/repo');
+    const existing = await this.prisma.proposalAdditionalResource.findUnique({
+      where: { govActionId_repoUrl: { govActionId: id, repoUrl: url } },
+    });
+    if (existing) throw new BadRequestException('this repository is already attached to this proposal');
+    const row = await this.prisma.proposalAdditionalResource.create({
+      data: { govActionId: id, repoUrl: url, addedBy: userId ?? undefined, status: 'PENDING' },
+    });
+    // Analyse in the background so the request returns immediately — a large repo's analysis (GitHub
+    // calls + an AI summary) can take a while; the UI polls the PENDING row until it is READY/FAILED.
+    void this.analyzeAdditionalResource(row.id).catch(() => undefined);
+    return this.shapeResource(row);
+  }
+
+  /** Board: remove an attached resource. */
+  async removeAdditionalResource(id: string) {
+    const row = await this.prisma.proposalAdditionalResource.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('resource not found');
+    await this.prisma.proposalAdditionalResource.delete({ where: { id } });
+    return { ok: true };
+  }
+
+  /** Board: mark a resource PENDING again and re-run its analysis in the background. */
+  async requestReanalyze(id: string) {
+    const existing = await this.prisma.proposalAdditionalResource.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('resource not found');
+    const row = await this.prisma.proposalAdditionalResource.update({
+      where: { id }, data: { status: 'PENDING', error: null },
+    });
+    void this.analyzeAdditionalResource(id).catch(() => undefined);
+    return this.shapeResource(row);
+  }
+
+  /** Board: (re)run the analysis for one attached resource; records READY or FAILED. */
+  async analyzeAdditionalResource(id: string) {
+    const row = await this.prisma.proposalAdditionalResource.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('resource not found');
+    try {
+      const analysis = await this.analyzeRepoDelivery(row.repoUrl);
+      const saved = await this.prisma.proposalAdditionalResource.update({
+        where: { id },
+        data: { status: 'READY', analysis: analysis as unknown as Prisma.InputJsonValue, error: null, analyzedAt: new Date() },
+      });
+      return this.shapeResource(saved);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      const saved = await this.prisma.proposalAdditionalResource.update({
+        where: { id },
+        data: { status: 'FAILED', error: msg.slice(0, 500), analyzedAt: new Date() },
+      });
+      return this.shapeResource(saved);
+    }
+  }
+
+  /** Analyse a repo's last 12 months: team size + effort (reused from the source scanner) plus a
+   *  plain-language summary of what was done, generated by the AI from the commit log. */
+  private async analyzeRepoDelivery(repoUrl: string): Promise<{
+    github: NonNullable<ScanSource['github']>;
+    periodLabel: string; commitsInYear: number; commitsAnalyzed: number; summary: string; model: string;
+  }> {
+    const { stats } = await this.fetchGithubInfo(repoUrl);
+    const { messages, total } = await this.fetchYearCommits(repoUrl);
+    const sample = messages.slice(0, ProposalCheckerService.DELIVERY_COMMIT_CAP);
+    const { text, model } = await this.ai.summarizeRepoDelivery(buildDeliveryPrompt(stats, sample, total));
+    return { github: stats, periodLabel: 'last 12 months', commitsInYear: total, commitsAnalyzed: sample.length, summary: text, model };
+  }
+
+  /** Commit subjects (first line) on the default branch over the last ~12 months, newest first, and the
+   *  true commit count in that window (via the Link-header "last page" trick). */
+  private async fetchYearCommits(url: string): Promise<{ messages: string[]; total: number }> {
+    const gh = parseGithubRepo(url);
+    if (!gh) throw new Error('not a GitHub repository URL');
+    const headers: Record<string, string> = { Accept: 'application/vnd.github+json', 'User-Agent': 'drep-council' };
+    if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+    const since = new Date(Date.now() - 365 * 86_400_000).toISOString();
+    const base = `https://api.github.com/repos/${gh.owner}/${gh.repo}/commits`;
+    const q = `since=${encodeURIComponent(since)}`;
+
+    // True count in the window.
+    let total = 0;
+    try {
+      const c = await fetch(`${base}?${q}&per_page=1`, { headers, signal: AbortSignal.timeout(15_000) });
+      if (c.ok) {
+        const m = /[?&]page=(\d+)>;\s*rel="last"/.exec(c.headers.get('link') || '');
+        if (m) total = Number(m[1]);
+        else { const arr = (await c.json()) as unknown[]; total = Array.isArray(arr) ? arr.length : 0; }
+      }
+    } catch { /* leave 0 */ }
+
+    // Sample subjects (newest first), up to 3 pages of 100 (the delivery summary caps at 300).
+    const messages: string[] = [];
+    for (let page = 1; page <= 3; page++) {
+      const res = await fetch(`${base}?${q}&per_page=100&page=${page}`, { headers, signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) break;
+      const arr = (await res.json()) as Array<{ commit?: { message?: string } }>;
+      if (!Array.isArray(arr) || arr.length === 0) break;
+      for (const c of arr) {
+        const subject = (c.commit?.message ?? '').split('\n')[0].trim();
+        if (subject) messages.push(subject);
+      }
+      if (arr.length < 100) break;
+    }
+    if (!total) total = messages.length;
+    return { messages, total };
   }
 
   // ── results (public read-only) ────────────────────────────────────────────────

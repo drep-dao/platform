@@ -2828,6 +2828,19 @@ export interface PcSource {
   chars?: number;
   github?: { repo: string; contributors?: number; commits?: number; language?: string; stars?: number; lastPush?: string; effort?: string; participation?: string; topContributors?: { login: string; commits: number; activeWeeks: number; effort: string }[] };
 }
+// A GitHub repo an admin attached to a proposal for retrospective delivery review — NOT part of the score.
+export interface PcRepoGithub { repo: string; contributors?: number; commits?: number; language?: string; stars?: number; lastPush?: string; effort?: string; participation?: string; topContributors?: { login: string; commits: number; activeWeeks: number; effort: string }[] }
+export interface PcAdditionalResourceAnalysis { github: PcRepoGithub; periodLabel: string; commitsInYear: number; commitsAnalyzed: number; summary: string; model: string }
+export interface PcAdditionalResource {
+  id: string;
+  repoUrl: string;
+  label: string;
+  status: 'PENDING' | 'READY' | 'FAILED';
+  analysis?: PcAdditionalResourceAnalysis | null;
+  error?: string | null;
+  createdAt: string;
+  analyzedAt?: string | null;
+}
 // One assessed framework question; `outcome` is one of the framework's outcome labels.
 export interface PcFinding { id: number; tier?: 'base' | 'middle' | 'large'; area: string; question: string; outcome: string; reason?: string; risk?: string; condition?: string; templateRefs?: string[]; evidence?: string | (string | PcEvidenceItem)[]; evidenceCited?: string; role?: 'force' | 'verification'; verifies?: string }
 export interface PcTierNames { small: string; middle: string; large: string }
@@ -2910,6 +2923,15 @@ export const proposalCheckerApi = {
     request<PcResult>('/proposal-checker/score', { method: 'POST', body: JSON.stringify({ templateId, govActionId, extraLinks }), signal: AbortSignal.timeout(180000) }),
   deleteResult: (id: string) =>
     request<{ id: string; deleted: boolean }>(`/proposal-checker/results/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  // Additional resources — extra GitHub repos attached to a proposal for retrospective delivery review.
+  additionalResources: (govActionId: string) =>
+    request<PcAdditionalResource[]>(`/proposal-checker/additional-resources/${encodeURIComponent(govActionId)}`),
+  addAdditionalResource: (govActionId: string, repoUrl: string) =>
+    request<PcAdditionalResource>('/proposal-checker/additional-resources', { method: 'POST', body: JSON.stringify({ govActionId, repoUrl }), signal: AbortSignal.timeout(130000) }),
+  reanalyzeAdditionalResource: (id: string) =>
+    request<PcAdditionalResource>(`/proposal-checker/additional-resources/${encodeURIComponent(id)}/reanalyze`, { method: 'POST', signal: AbortSignal.timeout(130000) }),
+  removeAdditionalResource: (id: string) =>
+    request<{ ok: boolean }>(`/proposal-checker/additional-resources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   checkNow: () => request<PcCheckResult>('/proposal-checker/check-now', { method: 'POST', signal: AbortSignal.timeout(600000) }),
   resultLog: (id: string) =>
     request<{ prompt: string | null; response: string | null }>(`/proposal-checker/results/${encodeURIComponent(id)}/log`),

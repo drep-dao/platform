@@ -12,6 +12,12 @@ export class CreateLinkDto {
   @IsString() @MaxLength(2000) url!: string;
 }
 
+// Attach an extra GitHub repo to an on-chain proposal for retrospective delivery review.
+export class AddAdditionalResourceDto {
+  @IsString() @MinLength(3) @MaxLength(200) govActionId!: string;
+  @IsString() @MaxLength(300) repoUrl!: string;
+}
+
 export class UpdateAiDto {
   // Empty string clears the key. Omitted = unchanged.
   @IsOptional() @IsString() @MaxLength(400) apiKey?: string;

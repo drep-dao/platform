@@ -1290,7 +1290,7 @@ function AdditionalResources({ govActionId, manage = false }: { govActionId: str
           <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-sky-700 dark:bg-sky-950 dark:text-sky-300">{t('not part of the score')}</span>
         </div>
         <p className="mt-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
-          {t('Repositories added by the Council to check, after the fact, whether the team delivered what the proposal promised. These were not links in the on-chain proposal, so they do not affect the score. Each shows the last 12 months: team size, how much people worked, and a plain-language summary of what was done.')}
+          {t('The Council added this repository for context. It is not part of the score.')}
         </p>
       </div>
       <div className="space-y-2 p-3">

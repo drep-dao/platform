@@ -5,8 +5,9 @@ import { proposalCheckerApi as api, type PcScan, type PcScanTool, type PcLinkPro
 import { fmtDateTime } from './round-ui';
 import { listInjectedWallets, getStakeAddress, signMessageWithStakeKey, type Cip30Api, type Cip30WalletEntry } from '@/lib/cip30';
 import { useT } from '@/lib/prefs-context';
-import { ResultCard, frameworkScore, scoreColor } from './proposal-checker';
+import { ResultCard, ScanProposalContent, ScoreDisclaimer, frameworkScore, scoreColor } from './proposal-checker';
 import { MarkdownEditor } from './markdown';
+import { brand } from '@/lib/brand';
 
 const SCAN_GRADIENT = 'radial-gradient(120% 140% at 100% 0, #0e6f73 0%, #0e7a4b 46%, #0b5f3b 100%)';
 
@@ -269,7 +270,7 @@ export function PublicScanPage() {
   const copy = (text: string) => { try { void navigator.clipboard.writeText(text); } catch { /* ignore */ } };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className={`space-y-4 ${sharedView ? 'w-full' : 'mx-auto max-w-3xl'}`}>
       <section className="relative overflow-hidden rounded-2xl p-6 text-emerald-50 shadow-sm sm:p-8" style={{ background: SCAN_GRADIENT }}>
         <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full"
           style={{ background: 'radial-gradient(circle, rgba(255,255,255,.16), transparent 60%)' }} />
@@ -280,6 +281,8 @@ export function PublicScanPage() {
           </p>
         </div>
       </section>
+
+      <ScoreDisclaimer />
 
       {!tool ? (
         <p className="text-sm text-neutral-400">{t('Loading…')}</p>
@@ -294,13 +297,19 @@ export function PublicScanPage() {
 
           {sharedView ? (
             scan ? (
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-lg font-semibold">{scan.title}</h2>
-                  <CopyShareButton url={`${window.location.origin}${window.location.pathname}?view=scantool&scan=${scan.id}`} />
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-950">
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 text-sm font-semibold text-emerald-700 dark:text-emerald-300">
+                      <img src={brand.icon} alt="" className="h-5 w-5" />
+                      {t('DRep Council Scoring tool')}
+                    </span>
+                    <CopyShareButton url={`${window.location.origin}${window.location.pathname}?view=scantool&scan=${scan.id}`} />
+                  </div>
+                  <h2 className="text-xl font-bold tracking-tight">{scan.title}</h2>
+                  <p className="mt-0.5 text-xs text-neutral-500">{t('Automated score')}{scan.amountAda != null ? ` · ${scan.amountAda.toLocaleString()} ₳ ${t('requested')}` : ''}</p>
+                  <div className="mt-3"><ResultCard r={scan} prepend={<ScanProposalContent s={scan} />} /></div>
                 </div>
-                {scan.amountAda != null ? <p className="text-sm text-neutral-500">{scan.amountAda.toLocaleString()} ₳ {t('requested')}</p> : null}
-                <ResultCard r={scan} />
                 <button onClick={() => { setSharedView(false); setScan(null); setView('form'); }} className="text-sm text-emerald-700 underline dark:text-emerald-400">{t('Score your own proposal →')}</button>
               </div>
             ) : <p className="text-sm text-neutral-400">{t('Loading…')}</p>
@@ -473,6 +482,15 @@ function ScanFlow({ scan, tx, setTx, busy, onAttach, onRecheck, onRun, onEdit, o
   const t = useT();
   const [copied, setCopied] = useState(false);
   const doCopy = (text: string) => { onCopy(text); setCopied(true); setTimeout(() => setCopied(false), 1200); };
+  // Public share link for a scored proposal: copy to clipboard, flash a "copied" toast, and reveal the
+  // link below the button. The scan is reachable only via this (unguessable) link.
+  const [shareCopied, setShareCopied] = useState(false);
+  const [shareShown, setShareShown] = useState(false);
+  const shareUrl = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}?view=scantool&scan=${scan.id}` : '';
+  const shareLink = async () => {
+    try { await navigator.clipboard.writeText(shareUrl); } catch { /* clipboard unavailable — link still shown below */ }
+    setShareShown(true); setShareCopied(true); setTimeout(() => setShareCopied(false), 2500);
+  };
   // The draft text can still be changed until the scan is spent — DONE freezes it, and a twice-failed
   // scan is out of attempts.
   const canEdit = scan.status !== 'DONE' && scan.status !== 'FAILED_CONTACT_ADMIN';
@@ -552,14 +570,25 @@ function ScanFlow({ scan, tx, setTx, busy, onAttach, onRecheck, onRun, onEdit, o
 
       {scan.status === 'DONE' ? (
         <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-medium text-emerald-600">{t('Your score')}</span>
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
               <button onClick={onFork} disabled={busy !== null} className="rounded-md border border-emerald-500 px-2.5 py-1 text-sm text-emerald-700 hover:bg-emerald-50 disabled:opacity-40 dark:text-emerald-300 dark:hover:bg-emerald-950">{busy === 'fork' ? t('Creating…') : t('Edit and rescan')}</button>
               <button onClick={() => onDownload(scan)} className="rounded-md border border-neutral-300 px-2.5 py-1 text-sm hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800">{t('Download')}</button>
+              <button onClick={shareLink} className={`rounded-md border px-2.5 py-1 text-sm transition-all ${shareCopied ? 'border-emerald-500 bg-emerald-600 text-white' : 'border-neutral-300 hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800'}`}>{shareCopied ? `✓ ${t('Copied')}` : t('Share a link')}</button>
             </div>
           </div>
           <p className="text-[11px] text-neutral-400">{t('Edit and rescan keeps this version and creates a new one you can edit, pay for and run again.')}</p>
+          {shareShown ? (
+            <div className="space-y-1 rounded-md border border-emerald-200 bg-emerald-50/50 p-2 dark:border-emerald-900 dark:bg-emerald-950/30">
+              {shareCopied ? <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">✓ {t('Link copied to your clipboard')}</p> : null}
+              <div className="flex items-center gap-2">
+                <input readOnly value={shareUrl} onFocus={(e) => e.currentTarget.select()} className="w-full rounded border border-neutral-300 bg-white px-2 py-1 font-mono text-[11px] text-neutral-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300" />
+                <button onClick={shareLink} className="shrink-0 rounded border border-neutral-300 px-2 py-1 text-xs hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800">{t('Copy')}</button>
+              </div>
+              <p className="text-[11px] text-neutral-400">{t('Anyone with this link can view the score card. The proposal and its score are reachable only through the link.')}</p>
+            </div>
+          ) : null}
           <ResultCard r={scan} />
         </div>
       ) : null}

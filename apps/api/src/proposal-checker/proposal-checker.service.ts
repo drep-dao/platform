@@ -1228,6 +1228,16 @@ export class ProposalCheckerService {
     });
   }
 
+  /** One score by id — public (same public shape as the list), for the share link / its unfurl card. */
+  async getResult(id: string) {
+    const r = await this.prisma.proposalCheckResult.findUnique({
+      where: { id },
+      select: { id: true, templateId: true, govActionId: true, govActionTitle: true, govActionType: true, amountAda: true, submittedAt: true, scorePct: true, templateFindings: true, visionPct: true, visionFindings: true, summary: true, questions: true, sources: true, model: true, createdAt: true },
+    });
+    if (!r) throw new NotFoundException('result not found');
+    return r;
+  }
+
   /** Delete one score (board) — e.g. to re-run an auto-score with external links added. */
   async deleteResult(id: string) {
     await this.prisma.proposalCheckResult.delete({ where: { id } }).catch(() => {

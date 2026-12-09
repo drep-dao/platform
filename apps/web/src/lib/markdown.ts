@@ -131,7 +131,7 @@ export function renderMarkdown(src: string): string {
       i = j - 1;
       continue;
     }
-    const h = line.match(/^(#{1,3})\s+(.*)$/);
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
     const ul = line.match(/^\s*[-*]\s+(.*)$/);
     const ol = line.match(/^\s*\d+\.\s+(.*)$/);
     if (h) {

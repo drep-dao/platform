@@ -95,20 +95,22 @@ type NavSectionR = { title: string; entries: NavEntry[] };
 // forced open so the current page is always visible.
 function NavMenu({ sections, footer }: { sections: NavSectionR[]; footer?: ReactNode }) {
   const { t } = usePrefs();
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
-    try { return JSON.parse(localStorage.getItem('drep-nav-collapsed') || '{}') || {}; } catch { return {}; }
+  // Sections are collapsed by default; we persist the set the user has explicitly opened. The section
+  // that contains the active page is always forced open so the current view is visible.
+  const [openSet, setOpenSet] = useState<Record<string, boolean>>(() => {
+    try { return JSON.parse(localStorage.getItem('drep-nav-open') || '{}') || {}; } catch { return {}; }
   });
   const toggle = (title: string) =>
-    setCollapsed((c) => {
+    setOpenSet((c) => {
       const next = { ...c, [title]: !c[title] };
-      try { localStorage.setItem('drep-nav-collapsed', JSON.stringify(next)); } catch { /* ignore */ }
+      try { localStorage.setItem('drep-nav-open', JSON.stringify(next)); } catch { /* ignore */ }
       return next;
     });
   return (
     <nav className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 lg:mx-0 lg:flex-col lg:gap-0 lg:space-y-0.5 lg:overflow-visible lg:px-0 lg:pb-0">
       {sections.map((s) => {
         const hasActive = s.entries.some((e) => e.active);
-        const open = hasActive || !collapsed[s.title];
+        const open = hasActive || !!openSet[s.title];
         return (
           <div key={s.title} className="contents">
             <button
@@ -163,13 +165,13 @@ export function HomeShell() {
   useEffect(() => { if (SCORE_ENABLED) proposalCheckerApi.scanTool().then((s) => setScanToolOn(!!s.enabled)).catch(() => setScanToolOn(false)); }, []);
   const rawView = get('view') ?? 'overview';
   const groupMatch = /^g:([a-z0-9-]+):(members|proposals)$/.exec(rawView);
-  const openGroupView = (key: string) => setParams({ view: key, tab: null, round: null, proposal: null, ip: null, expert: null, doc: null, gp: null });
+  const openGroupView = (key: string) => setParams({ view: key, tab: null, round: null, proposal: null, ip: null, expert: null, doc: null, gp: null, score: null });
   // Switching the menu (or signing in as a different user) clears all sub-navigation —
   // tab inside My-area, opened round / funding proposal, opened internal proposal (`ip`).
   const [viewNonce, setViewNonce] = useState(0);
   const setView = (v: View) => {
     if (v === view) setViewNonce((n) => n + 1); // same item → reset to its overview
-    setParams({ view: v, tab: null, round: null, proposal: null, ip: null, expert: null, doc: null, gp: null });
+    setParams({ view: v, tab: null, round: null, proposal: null, ip: null, expert: null, doc: null, gp: null, score: null });
   };
 
   // Reset sub-navigation whenever the signed-in user changes (login / logout / switch wallet) so

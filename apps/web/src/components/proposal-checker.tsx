@@ -27,8 +27,27 @@ import {
   type RuleDocSummary,
 } from '@/lib/api';
 import { useT } from '@/lib/prefs-context';
+import { useUrlNav } from '@/lib/use-url-nav';
+import { brand } from '@/lib/brand';
 import { safeHref } from '@/lib/safe-url';
 import { Markdown } from './markdown';
+
+/** A share button for a board-generated on-chain score: copies the public link to the clipboard (the
+ *  link itself is not shown) and flashes a confirmation. The label makes the action explicit. */
+function CopyScoreLink({ resultId }: { resultId: string }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  const onClick = async () => {
+    const url = `${window.location.origin}${window.location.pathname}?view=proposalchecker&score=${resultId}`;
+    try { await navigator.clipboard.writeText(url); } catch { /* clipboard unavailable */ }
+    setCopied(true); setTimeout(() => setCopied(false), 2500);
+  };
+  return (
+    <button onClick={onClick} className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2.5 py-1 text-xs font-medium transition-all ${copied ? 'border-emerald-500 bg-emerald-600 text-white' : 'border-neutral-300 hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800'}`}>
+      {copied ? `✓ ${t('Link copied to your clipboard')}` : t('Copy link to share this score')}
+    </button>
+  );
+}
 
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 const fmtDate = (iso: string) =>
@@ -94,14 +113,62 @@ function frameworkToText(fw: PcReviewFramework): string {
   return `${fw.title}\n\nReview outcomes:\n${outcomes}\n\nQuestions:\n${areas}${fw.attribution ? `\n\n${fw.attribution}` : ''}`;
 }
 
-/** Honest limits: the score is an automated reading of the proposal, not verification of its claims. */
-function ScoreDisclaimer() {
+/** Honest limits: the score is an automated reading of the proposal, not verification of its claims,
+ *  and not the Council's opinion. Shown on the public score page, the board setup, and "Score a draft". */
+export function ScoreDisclaimer() {
   const t = useT();
   return (
-    <p className="rounded-md border border-amber-200 bg-amber-50/60 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
-      <span className="font-semibold">{t('Automated reading aid — not verification.')}</span>{' '}
-      {t('The platform reads each proposal and the evidence it links and judges how well it addresses the framework questions. It does not independently verify that the claims or linked evidence are true or credible, and it guarantees nothing. Every outcome points to the cited passage — DReps should check it and form their own judgment.')}
-    </p>
+    <div className="space-y-1.5 rounded-md border border-amber-200 bg-amber-50/60 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
+      <p className="font-semibold">{t("What this score is, and what it isn't")}</p>
+      <p>{t('This score is produced by an automated AI reading tool. It is not the view of the DRep Council or its members on the proposal, it is not a vote or a recommendation, and it carries no weight in any Council decision.')}</p>
+      <p>{t('A high score is not an endorsement, and a low score is not a rejection. The score does not say whether a proposal is good, should be funded, or should be approved.')}</p>
+      <p><span className="font-semibold">{t('What the tool does:')}</span>{' '}{t("it reads the proposal and checks whether it addresses the questions in the Council's template and review framework, and points to the passage it read for each one. It does not judge the quality, accuracy, or merit of the answers, and it does not verify that any claim or linked evidence is true.")}</p>
+      <p>{t('Always read the proposal and the cited passages yourself, and form your own judgment.')}</p>
+    </div>
+  );
+}
+
+/** A single board-generated score opened from a share link (?view=proposalchecker&score=<id>): a
+ *  branded, read-only card anyone can view — tool + proposal title + the real per-category scores. */
+function SharedScore({ id }: { id: string }) {
+  const t = useT();
+  const { setParams } = useUrlNav();
+  const [r, setR] = useState<PcResult | null>(null);
+  const [framework, setFramework] = useState<PcReviewFramework | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  useEffect(() => {
+    setR(null); setNotFound(false);
+    api.getResult(id).then(setR).catch(() => setNotFound(true));
+    api.framework().then(setFramework).catch(() => setFramework(null));
+  }, [id]);
+  const backAll = () => setParams({ score: null });
+  if (notFound) return (
+    <div className="space-y-3">
+      <button onClick={backAll} className="text-sm text-emerald-700 underline dark:text-emerald-400">← {t('See all scored proposals')}</button>
+      <p className="text-sm text-neutral-500">{t('This score was not found.')}</p>
+    </div>
+  );
+  if (!r) return <p className="text-sm text-neutral-500">{t('Loading…')}</p>;
+  const amt = r.amountAda != null ? Number(r.amountAda) : null;
+  return (
+    <div className="space-y-4">
+      <ScoreDisclaimer />
+      <div className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-950">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2 text-sm font-semibold text-emerald-700 dark:text-emerald-300">
+            <img src={brand.icon} alt="" className="h-5 w-5" />
+            {t('DRep Council Scoring tool')}
+          </span>
+          <CopyScoreLink resultId={r.id} />
+        </div>
+        <h2 className="text-xl font-bold tracking-tight">{r.govActionTitle || t('Treasury Withdrawal')}</h2>
+        <p className="mt-0.5 text-xs text-neutral-500">{t('Automated score')}{amt != null ? ` · ${amt.toLocaleString()} ₳ ${t('requested')}` : ''}</p>
+        <div className="mt-3"><ResultCard r={r} framework={framework} /></div>
+      </div>
+      {/* The on-chain proposal's own content, so a viewer can read the proposal next to its score. */}
+      <ProposalDetail proposalId={r.govActionId} />
+      <button onClick={backAll} className="text-sm text-emerald-700 underline dark:text-emerald-400">← {t('See all scored proposals')}</button>
+    </div>
   );
 }
 
@@ -109,6 +176,8 @@ function ScoreDisclaimer() {
  *  Scores are generated by the board in "Proposal Score Setup". */
 export function ProposalChecker() {
   const t = useT();
+  const { get } = useUrlNav();
+  const sharedScore = get('score');
   const [templates, setTemplates] = useState<PcTemplate[] | null>(null);
   const [results, setResults] = useState<PcResult[] | null>(null);
   const [actions, setActions] = useState<PcGovAction[] | null>(null);
@@ -117,12 +186,15 @@ export function ProposalChecker() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (sharedScore) return; // a shared single score is shown instead — skip the full-page fetches
     api.templates().then(setTemplates).catch((e) => setError(e instanceof Error ? e.message : 'failed'));
     api.results().then(setResults).catch(() => setResults([]));
     api.govActions(150).then(setActions).catch(() => setActions([])); // for submission-date ordering
     api.framework().then(setFramework).catch(() => setFramework(null));
     api.vision().then(setVision).catch(() => setVision(null));
-  }, []);
+  }, [sharedScore]);
+
+  if (sharedScore) return <SharedScore id={sharedScore} />;
 
   return (
     <div className="space-y-5">
@@ -371,6 +443,9 @@ function ScoredList({ results, actions, templates, framework }: { results: PcRes
               </button>
               {open === r.id ? (
                 <div className="mt-2 space-y-2">
+                  <div className="flex justify-end">
+                    <CopyScoreLink resultId={r.id} />
+                  </div>
                   <ResultCard r={r} framework={framework} additionalFor={r.govActionId} />
                   <ProposalDetail proposalId={r.govActionId} />
                 </div>
@@ -1383,6 +1458,30 @@ export function ResultCard({ r, framework, prepend, additionalFor, manageAdditio
   );
 }
 
+/** The submitted proposal's content as a collapsible "Proposal content" bar — reads as the first bar
+ *  of the score stack (passed to ResultCard via `prepend`). Shared by the scan views. */
+export function ScanProposalContent({ s }: { s: PcScan }) {
+  const t = useT();
+  return (
+    <DimSection title={t('Proposal content')} pct={null}>
+      {s.amountAda != null ? <p className="text-xs text-neutral-500">{t('Requested amount')}: <span className="font-semibold tabular-nums">{s.amountAda.toLocaleString()} ₳</span></p> : null}
+      {s.abstract ? <Field label={t('Abstract')} value={s.abstract} /> : null}
+      {s.motivation ? <Field label={t('Motivation')} value={s.motivation} /> : null}
+      {s.rationale ? <Field label={t('Rationale')} value={s.rationale} /> : null}
+      {s.extraLinks?.length ? (
+        <div className="text-xs">
+          <span className="mb-0.5 block font-medium uppercase tracking-wide text-neutral-400">{t('Links')}</span>
+          <ul className="space-y-0.5">
+            {s.extraLinks.map((l, i) => <li key={i}><a href={l} target="_blank" rel="noreferrer" className="break-all text-sky-700 hover:underline dark:text-sky-400">{l}</a></li>)}
+          </ul>
+        </div>
+      ) : null}
+      {!s.abstract && !s.motivation && !s.rationale && !s.extraLinks?.length && s.amountAda == null
+        ? <p className="text-xs text-neutral-400">{t('No content was entered.')}</p> : null}
+    </DimSection>
+  );
+}
+
 /** Board-only: the exact prompt sent to the API and the raw model response. */
 function ScoreLog({ prompt, response }: { prompt: string | null; response: string | null }) {
   const t = useT();
@@ -2173,29 +2272,9 @@ function PublicScansList() {
                 {s.error ? <p className="text-[11px] text-red-600">{t('Error')}: {s.error}</p> : null}
                 {/* The submitted proposal as a collapsible bar (like the score bars). When the scan is
                     DONE it is the FIRST of four bars inside the result card; otherwise it stands alone. */}
-                {(() => {
-                  const proposalBar = (
-                    <DimSection title={t('Proposal content')} pct={null}>
-                      {s.amountAda != null ? <p className="text-xs text-neutral-500">{t('Requested amount')}: <span className="font-semibold tabular-nums">{s.amountAda.toLocaleString()} ₳</span></p> : null}
-                      {s.abstract ? <Field label={t('Abstract')} value={s.abstract} /> : null}
-                      {s.motivation ? <Field label={t('Motivation')} value={s.motivation} /> : null}
-                      {s.rationale ? <Field label={t('Rationale')} value={s.rationale} /> : null}
-                      {s.extraLinks?.length ? (
-                        <div className="text-xs">
-                          <span className="mb-0.5 block font-medium uppercase tracking-wide text-neutral-400">{t('Links')}</span>
-                          <ul className="space-y-0.5">
-                            {s.extraLinks.map((l, i) => <li key={i}><a href={l} target="_blank" rel="noreferrer" className="break-all text-sky-700 hover:underline dark:text-sky-400">{l}</a></li>)}
-                          </ul>
-                        </div>
-                      ) : null}
-                      {!s.abstract && !s.motivation && !s.rationale && !s.extraLinks?.length && s.amountAda == null
-                        ? <p className="text-xs text-neutral-400">{t('No content was entered.')}</p> : null}
-                    </DimSection>
-                  );
-                  return s.status === 'DONE'
-                    ? <ResultCard r={s} prepend={proposalBar} />
-                    : <div className="space-y-2 rounded-md border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-950">{proposalBar}</div>;
-                })()}
+                {s.status === 'DONE'
+                  ? <ResultCard r={s} prepend={<ScanProposalContent s={s} />} />
+                  : <div className="space-y-2 rounded-md border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-950"><ScanProposalContent s={s} /></div>}
               </div>
             ) : null}
           </li>

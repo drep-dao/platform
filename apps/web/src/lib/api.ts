@@ -2982,6 +2982,7 @@ export const proposalCheckerApi = {
   govActionTitles: (ids: string[]) =>
     request<Record<string, { title: string | null; status: string }>>('/proposal-checker/gov-action-titles', { method: 'POST', body: JSON.stringify({ ids }), signal: AbortSignal.timeout(90000) }),
   results: (templateId?: string) => request<PcResult[]>(`/proposal-checker/results${templateId ? `?templateId=${encodeURIComponent(templateId)}` : ''}`),
+  getResult: (id: string) => request<PcResult>(`/proposal-checker/results/${encodeURIComponent(id)}`),
   aiConfig: () => request<PcAiConfig>('/proposal-checker/ai-config'),
   updateAiConfig: (body: { apiKey?: string; model?: string; baseUrl?: string; maxTokens?: number; temperature?: number; templatePrompt?: string; frameworkPrompt?: string; visionPrompt?: string; reviewFramework?: PcReviewFramework; visionFramework?: PcReviewFramework; visionReference?: string; visionSourceUrl?: string; checkIntervalHours?: number; autoCheckEnabled?: boolean }) =>
     request<PcAiConfig>('/proposal-checker/ai-config', { method: 'PATCH', body: JSON.stringify(body) }),

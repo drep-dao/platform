@@ -81,6 +81,12 @@ export class ProposalCheckerController {
     return this.svc.listResults(templateId);
   }
 
+  // Public single score by id — for the share link and its unfurl card.
+  @Get('results/:id')
+  getResult(@Param('id') id: string) {
+    return this.svc.getResult(id);
+  }
+
   // ── board config + actions ─────────────────────────────────────────────────────
   @Get('ai-config')
   @UseGuards(JwtAuthGuard, BoardGuard)

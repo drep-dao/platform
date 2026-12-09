@@ -697,6 +697,78 @@ model RuleDocumentComment {
   @@map("rule_document_comment")
 }
 
+// Meeting notes & documents — a lightweight document library the board uploads (meeting notes,
+// minutes, reports, policies…) and everyone reads. Each document's content is one or more files /
+// links (reusing the attachment ingestion, incl. Google Docs/Drive) plus an optional note body.
+// Unlike §27 Rule Documents there is NO vote / hash / lifecycle — it is a plain, board-curated
+// library, tagged with board-managed labels. `createdByUserId` is a plain column (no relation) to
+// keep the blast radius small — the reader list only needs date / type / labels / title.
+model MeetingDocument {
+  id                 String   @id @default(uuid()) @db.Uuid
+  title              String
+  docType            String   @default("MEETING_NOTES") @map("doc_type") // MEETING_NOTES | MINUTES | REPORT | POLICY | OTHER
+  bodyMd             String   @default("") @map("body_md") @db.Text
+  displayFilesInline Boolean  @default(true) @map("display_files_inline")
+  createdByUserId    String   @map("created_by_user_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  attachments MeetingDocumentAttachment[]
+  labels      MeetingDocumentLabelLink[]
+
+  @@index([docType, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@map("meeting_document")
+}
+
+// Files / external links on a meeting document (mirrors RuleDocumentAttachment) — best-effort text
+// extraction so a link (e.g. a shared Google Doc) can be read on-platform; PDFs can be embedded.
+model MeetingDocumentAttachment {
+  id            String   @id @default(uuid()) @db.Uuid
+  documentId    String   @map("document_id") @db.Uuid
+  source        String // 'UPLOAD' | 'LINK'
+  title         String?
+  sourceUrl     String?  @map("source_url")
+  fileName      String?  @map("file_name")
+  mimeType      String?  @map("mime_type")
+  fileDataUrl   String?  @map("file_data_url") @db.Text
+  extractedText String   @default("") @map("extracted_text") @db.Text
+  sortIdx       Int      @default(0) @map("sort_idx")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  document MeetingDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId, sortIdx])
+  @@map("meeting_document_attachment")
+}
+
+// A board-managed label the board creates/edits and applies to meeting documents. `color` is a
+// token name (neutral | emerald | sky | violet | amber | rose) the chip renders in.
+model MeetingLabel {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  color     String   @default("neutral")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  documents MeetingDocumentLabelLink[]
+
+  @@unique([name])
+  @@map("meeting_label")
+}
+
+// Join table: which labels are on which meeting documents.
+model MeetingDocumentLabelLink {
+  documentId String @map("document_id") @db.Uuid
+  labelId    String @map("label_id") @db.Uuid
+
+  document MeetingDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  label    MeetingLabel    @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@id([documentId, labelId])
+  @@index([labelId])
+  @@map("meeting_document_label_link")
+}
+
 // §28 — Decisions. Same lifecycle as Rule Documents (PRIVATE → DRAFT → ACTIVE / DELETED via a
 // DECISION_APPROVAL vote), with an optional expiry.
 model Decision {

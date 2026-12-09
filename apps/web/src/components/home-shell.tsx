@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { usePrefs } from '@/lib/prefs-context';
 import { useUrlNav } from '@/lib/use-url-nav';
@@ -21,6 +21,7 @@ import { OnChainProofs } from './on-chain-proofs';
 import { TreasuryOverview } from './treasury-overview';
 import { InternalProposals } from './internal-proposals';
 import { RuleDocuments } from './rule-documents';
+import { MeetingNotes, MeetingNotesAdmin } from './meeting-notes';
 import { Decisions } from './decisions';
 import { ProposalChecker, ProposalScoreSetup } from './proposal-checker';
 import { RequestsSection } from './requests-section';
@@ -39,40 +40,110 @@ import { WalletStatusBanner } from './wallet-status-banner';
 import { useTodoCounts, todoTotal } from '@/lib/use-todo-counts';
 import { HealthBadge } from '@/app/health-badge';
 
-type View = 'overview' | 'members' | 'votingpower' | 'submitters' | 'experts' | 'me' | 'calendar' | 'requests' | 'requestformatter' | 'internal' | 'rules' | 'decisions' | 'proposalchecker' | 'scantool' | 'scoresetup' | 'proofs' | 'treasury' | 'setup' | 'events' | 'landing';
-const NAV: { key: View; label: string; icon: string; boardOnly?: boolean; publicOnly?: boolean; governanceOnly?: boolean; experimental?: boolean; afterGroups?: boolean }[] = [
-  // §2 — "My area" first: it is the member's home (to-dos, profile, proposals).
-  { key: 'me', label: 'My area', icon: 'user' },
-  { key: 'calendar', label: 'Calendar', icon: 'calendar' },
-  { key: 'overview', label: 'Council Member overview', icon: 'dashboard' },
-  { key: 'members', label: 'Council members', icon: 'users' },
+type View = 'overview' | 'members' | 'votingpower' | 'submitters' | 'experts' | 'me' | 'calendar' | 'requests' | 'requestformatter' | 'internal' | 'rules' | 'meetingnotes' | 'meetingnotesadmin' | 'decisions' | 'proposalchecker' | 'scantool' | 'scoresetup' | 'proofs' | 'treasury' | 'setup' | 'events' | 'landing';
+// The left nav is grouped into collapsible sections. Each item declares its section; the renderer
+// (NavMenu) groups them in SECTION_ORDER and hides any section that ends up with no visible items.
+type NavItem = {
+  key: View; label: string; icon: string; section: string;
+  boardOnly?: boolean; publicOnly?: boolean; governanceOnly?: boolean; experimental?: boolean;
+  // scanGated: the public pay-to-scan tool — only shown when the board switched it on (scanToolOn).
+  scanGated?: boolean;
+};
+const SECTION_ORDER = ['My area', 'Overview & actors', 'Governance', 'Documents', 'Treasury', 'Board only'] as const;
+const NAV: NavItem[] = [
+  // §2 — "My area" first: it is the member's home (to-dos, profile, proposals). Calendar lives here.
+  { key: 'me', label: 'My area', icon: 'user', section: 'My area' },
+  { key: 'calendar', label: 'Calendar', icon: 'calendar', section: 'My area' },
+  { key: 'overview', label: 'Council Member overview', icon: 'dashboard', section: 'Overview & actors' },
+  { key: 'members', label: 'Council members', icon: 'users', section: 'Overview & actors' },
   // Public-only: the voting-power table (DaoOverview) lives under "Council Member
   // overview" for members, but logged-out visitors reach it via "Voting power".
-  { key: 'votingpower', label: 'Voting power', icon: 'dashboard', publicOnly: true },
-  { key: 'submitters', label: 'Submitters', icon: 'send' },
-  { key: 'experts', label: 'Experts', icon: 'award' },
-  { key: 'requests', label: 'Requests', icon: 'message' },
-  { key: 'internal', label: 'Internal proposals', icon: 'files' },
-  { key: 'rules', label: 'Rule Documents', icon: 'file-text' },
-  { key: 'decisions', label: 'Decisions', icon: 'award' },
+  { key: 'votingpower', label: 'Voting power', icon: 'dashboard', publicOnly: true, section: 'Overview & actors' },
+  { key: 'submitters', label: 'Submitters', icon: 'send', section: 'Overview & actors' },
+  { key: 'experts', label: 'Experts', icon: 'award', section: 'Overview & actors' },
+  { key: 'requests', label: 'Requests', icon: 'message', section: 'Governance' },
+  { key: 'internal', label: 'Internal proposals', icon: 'files', section: 'Governance' },
+  { key: 'decisions', label: 'Decisions', icon: 'award', section: 'Governance' },
   // Proposal-score belongs to the DRep Council (governance) platform only — not the Innovation &
   // Growth (funding) edition — so it is gated on brand.kind === 'governance'.
-  { key: 'proposalchecker', label: 'On-chain Proposal Score', icon: 'clipboard', governanceOnly: true, experimental: true },
-  { key: 'proofs', label: 'On-chain proofs', icon: 'shield' },
-  { key: 'treasury', label: 'Treasury', icon: 'landmark' },
-  { key: 'setup', label: 'Platform setup', icon: 'settings', boardOnly: true },
-  { key: 'events', label: 'Schedule Event', icon: 'calendar', boardOnly: true },
-  { key: 'requestformatter', label: 'Request formatter', icon: 'clipboard', boardOnly: true },
-  { key: 'scoresetup', label: 'Proposal Score Setup', icon: 'clipboard', boardOnly: true, governanceOnly: true, experimental: true },
-  // Public pay-to-scan tool — full-screen in the main window. Rendered separately below the groups
-  // block (afterGroups), gated on the board having the tool switched on (scanToolOn).
-  { key: 'scantool', label: 'Score a draft', icon: 'clipboard', governanceOnly: true, experimental: true, afterGroups: true },
+  { key: 'proposalchecker', label: 'On-chain Proposal Score', icon: 'clipboard', governanceOnly: true, experimental: true, section: 'Governance' },
+  { key: 'proofs', label: 'On-chain proofs', icon: 'shield', section: 'Governance' },
+  // Public pay-to-scan tool (full-screen) — only when the board switched it on (scanToolOn).
+  { key: 'scantool', label: 'Score a draft', icon: 'clipboard', governanceOnly: true, experimental: true, scanGated: true, section: 'Governance' },
+  { key: 'rules', label: 'Rule Documents', icon: 'file-text', section: 'Documents' },
+  { key: 'meetingnotes', label: 'Library (other documents)', icon: 'documents', section: 'Documents' },
+  { key: 'treasury', label: 'Treasury', icon: 'landmark', section: 'Treasury' },
+  { key: 'setup', label: 'Platform setup', icon: 'settings', boardOnly: true, section: 'Board only' },
+  { key: 'events', label: 'Schedule Event', icon: 'calendar', boardOnly: true, section: 'Board only' },
+  { key: 'requestformatter', label: 'Request formatter', icon: 'clipboard', boardOnly: true, section: 'Board only' },
+  { key: 'meetingnotesadmin', label: 'Library (manage)', icon: 'documents', boardOnly: true, section: 'Board only' },
+  { key: 'scoresetup', label: 'Proposal Score Setup', icon: 'clipboard', boardOnly: true, governanceOnly: true, experimental: true, section: 'Board only' },
 ];
 const SCORE_ENABLED = brand.kind === 'governance';
 // Views a logged-out visitor may browse read-only. Internal proposals are public (their read
 // endpoints filter out PRIVATE/DRAFT), so the list is reachable from the nav and any proposal's
 // share link opens for anyone; published Requests are public too so visitors can browse them.
-const PUBLIC_VIEWS: View[] = ['overview', 'members', 'votingpower', 'requests', 'internal', 'proofs', 'treasury', 'rules', 'decisions', 'proposalchecker', 'scantool'];
+const PUBLIC_VIEWS: View[] = ['overview', 'members', 'votingpower', 'requests', 'internal', 'proofs', 'treasury', 'rules', 'meetingnotes', 'decisions', 'proposalchecker', 'scantool'];
+
+// ── collapsible left-nav ────────────────────────────────────────────────────────
+type NavEntry = { id: string; label: string; icon: string; active: boolean; experimental?: boolean; badge?: number; onClick: () => void };
+type NavSectionR = { title: string; entries: NavEntry[] };
+
+// Shared left-nav renderer for both shells. On lg the sections are collapsible (state persisted in
+// localStorage); on mobile the whole thing is a flat horizontal scroll strip (section headers hidden,
+// every item shown) so the behaviour there is unchanged. A section whose active item is inside it is
+// forced open so the current page is always visible.
+function NavMenu({ sections, footer }: { sections: NavSectionR[]; footer?: ReactNode }) {
+  const { t } = usePrefs();
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
+    try { return JSON.parse(localStorage.getItem('drep-nav-collapsed') || '{}') || {}; } catch { return {}; }
+  });
+  const toggle = (title: string) =>
+    setCollapsed((c) => {
+      const next = { ...c, [title]: !c[title] };
+      try { localStorage.setItem('drep-nav-collapsed', JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  return (
+    <nav className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 lg:mx-0 lg:flex-col lg:gap-0 lg:space-y-0.5 lg:overflow-visible lg:px-0 lg:pb-0">
+      {sections.map((s) => {
+        const hasActive = s.entries.some((e) => e.active);
+        const open = hasActive || !collapsed[s.title];
+        return (
+          <div key={s.title} className="contents">
+            <button
+              type="button"
+              onClick={() => toggle(s.title)}
+              className="mt-2 hidden items-center justify-between rounded px-3 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-400 hover:text-neutral-600 lg:flex dark:hover:text-neutral-200"
+            >
+              <span>{t(s.title)}</span>
+              <svg className={`h-3 w-3 transition-transform ${open ? '' : '-rotate-90'}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m6 9 6 6 6-6" /></svg>
+            </button>
+            {s.entries.map((e) => (
+              <button
+                key={e.id}
+                onClick={e.onClick}
+                className={`${open ? 'flex' : 'flex lg:hidden'} w-auto shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm lg:w-full lg:justify-between lg:gap-0 ${
+                  e.active ? 'bg-emerald-600 font-medium text-white' : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <NavIcon name={e.icon} className="h-4 w-4 opacity-80" />
+                  {e.label}
+                  {e.experimental ? <span title={t('Experimental')} className="rounded bg-amber-100 px-1 text-[9px] font-semibold uppercase tracking-wide text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">{t('exp')}</span> : null}
+                </span>
+                {e.badge ? (
+                  <span className="ml-2 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white tabular-nums">{e.badge}</span>
+                ) : null}
+              </button>
+            ))}
+          </div>
+        );
+      })}
+      {footer}
+    </nav>
+  );
+}
 
 export function HomeShell() {
   const { profile, loading } = useAuth();
@@ -157,25 +228,32 @@ export function HomeShell() {
     return () => document.body.classList.remove('shell-public', 'shell-member');
   }, [isPublicShell]);
 
-  // Left-nav entry for the public pay-to-scan tool: a separator then the item, placed at the very
-  // bottom (below the OG groups). `display:contents` lets both take part in the nav's spacing, same
-  // trick the groups block uses. Shown only when governance + the board switched the tool on.
-  const scanNav = (active: boolean) =>
-    SCORE_ENABLED && scanToolOn ? (
-      <div className="contents">
-        <div className="mt-2 hidden border-t border-neutral-200 pt-2 lg:block dark:border-neutral-800" />
-        <button
-          onClick={() => setView('scantool')}
-          className={`flex w-auto shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm lg:w-full ${
-            active ? 'bg-emerald-600 font-medium text-white' : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'
-          }`}
-        >
-          <NavIcon name="clipboard" className="h-4 w-4 opacity-80" />
-          {t('Score a draft')}
-          <span title={t('Experimental')} className="rounded bg-amber-100 px-1 text-[9px] font-semibold uppercase tracking-wide text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">{t('exp')}</span>
-        </button>
-      </div>
-    ) : null;
+  // Configured working-group sections (e.g. OG) — each group becomes its own collapsible section
+  // with its Members + Proposals pages. Shown in both shells; inserted after Treasury by assembleNav.
+  const groupSections: NavSectionR[] = groups.map((g) => ({
+    title: g.name,
+    entries: (['members', 'proposals'] as const).map((kind) => {
+      const key = `g:${g.key}:${kind}`;
+      return {
+        id: key,
+        label: kind === 'members' ? t('Members') : t('Proposals'),
+        icon: kind === 'members' ? 'circle-user' : 'clipboard',
+        active: rawView === key,
+        onClick: () => openGroupView(key),
+      } as NavEntry;
+    }),
+  }));
+  // Build the ordered, collapsible section list from the already-filtered items + the group sections
+  // (which slot in right after Treasury).
+  const assembleNav = (items: NavItem[], makeEntry: (n: NavItem) => NavEntry): NavSectionR[] => {
+    const out: NavSectionR[] = [];
+    for (const title of SECTION_ORDER) {
+      const entries = items.filter((n) => n.section === title).map(makeEntry);
+      if (entries.length) out.push({ title, entries });
+      if (title === 'Treasury') out.push(...groupSections);
+    }
+    return out;
+  };
 
   // Logged out (or restoring): the public, read-only shell — a top bar with the brand,
   // a read-only nav, and "Connect wallet" top-right. Everyone sees live public governance
@@ -212,49 +290,19 @@ export function HomeShell() {
             <img src={brand.icon} alt="" className="h-6 w-6" />
             {brand.name}
           </button>
-          <nav className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 lg:mx-0 lg:flex-col lg:gap-0 lg:space-y-1 lg:overflow-visible lg:px-0 lg:pb-0">
-            {NAV.filter((n) => PUBLIC_VIEWS.includes(n.key) && !n.afterGroups && (!n.governanceOnly || SCORE_ENABLED)).map((n) => (
-              <button key={n.key} onClick={() => setView(n.key)}
-                className={`flex w-auto shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm lg:w-full ${
-                  !groupMatch && pubView === n.key
-                    ? 'bg-emerald-600 font-medium text-white'
-                    : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'
-                }`}>
-                <NavIcon name={n.icon} className="h-4 w-4 opacity-80" />
-                {t(n.label === 'Council Member overview' ? 'Overview' : n.label)}
-                {n.experimental ? <span title={t('Experimental')} className="rounded bg-amber-100 px-1 text-[9px] font-semibold uppercase tracking-wide text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">{t('exp')}</span> : null}
-              </button>
-            ))}
-            {/* §29 — the configurable-group nav (e.g. OG) is shown to logged-out visitors too: the group
-                pages + proposals are public (on-chain anchored), so visitors can discover them here, not
-                only via a shared deep link. Mirrors the logged-in shell's groups block. */}
-            {groups.length > 0 ? (
-              <div className="mt-2 hidden border-t border-neutral-200 pt-2 lg:block dark:border-neutral-800" />
-            ) : null}
-            {groups.length > 0 ? (
-              <div className="px-3 pt-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">{t('GROUPS')}</div>
-            ) : null}
-            {groups.map((g) => (
-              <div key={g.key} className="contents">
-                {(['members', 'proposals'] as const).map((kind) => {
-                  const key = `g:${g.key}:${kind}`;
-                  return (
-                    <button
-                      key={key}
-                      onClick={() => openGroupView(key)}
-                      className={`flex w-auto shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm lg:w-full ${
-                        rawView === key ? 'bg-emerald-600 font-medium text-white' : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'
-                      }`}
-                    >
-                      <NavIcon name={kind === 'members' ? 'circle-user' : 'clipboard'} className="h-4 w-4 opacity-80" />
-                      {g.name} {kind === 'members' ? t('members') : t('proposals')}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-            {scanNav(!groupMatch && pubView === 'scantool')}
-          </nav>
+          <NavMenu
+            sections={assembleNav(
+              NAV.filter((n) => PUBLIC_VIEWS.includes(n.key) && (!n.governanceOnly || SCORE_ENABLED) && (!n.scanGated || scanToolOn)),
+              (n) => ({
+                id: n.key,
+                label: t(n.label === 'Council Member overview' ? 'Overview' : n.label),
+                icon: n.icon,
+                active: !groupMatch && pubView === n.key,
+                experimental: n.experimental,
+                onClick: () => setView(n.key),
+              }),
+            )}
+          />
           <div className="mt-6 border-t border-neutral-200 pt-3 text-xs text-neutral-400 dark:border-neutral-800">
             <HealthBadge />
           </div>
@@ -276,6 +324,8 @@ export function HomeShell() {
             <OnChainProofs />
           ) : pubView === 'rules' ? (
             <RuleDocuments />
+          ) : pubView === 'meetingnotes' ? (
+            <MeetingNotes />
           ) : pubView === 'decisions' ? (
             <Decisions />
           ) : pubView === 'proposalchecker' && SCORE_ENABLED ? (
@@ -302,7 +352,6 @@ export function HomeShell() {
     );
   }
 
-  const nav = NAV.filter((n) => !n.publicOnly && !n.afterGroups && (!n.boardOnly || isBoard) && (!n.governanceOnly || SCORE_ENABLED));
   const canJoin =
     profile.onchainDrep.registered &&
     !isBoard &&
@@ -324,61 +373,21 @@ export function HomeShell() {
           <img src={brand.icon} alt="" className="h-6 w-6" />
           {brand.name}
         </button>
-        <nav className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 lg:mx-0 lg:flex-col lg:gap-0 lg:space-y-1 lg:overflow-visible lg:px-0 lg:pb-0">
-          {nav.map((n) => {
-            // §20 — mirror the in-area to-do count next to "My area" so users
-            // see how much is awaiting them without opening the menu.
-            const badge = n.key === 'me' && myAreaTodo > 0 ? myAreaTodo : 0;
-            return (
-              <button
-                key={n.key}
-                onClick={() => setView(n.key)}
-                className={`flex w-auto shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm lg:w-full lg:justify-between lg:gap-0 ${
-                  !groupMatch && view === n.key
-                    ? 'bg-emerald-600 font-medium text-white'
-                    : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <NavIcon name={n.icon} className="h-4 w-4 opacity-80" />
-                  {t(n.label)}
-                  {n.experimental ? <span title={t('Experimental')} className="rounded bg-amber-100 px-1 text-[9px] font-semibold uppercase tracking-wide text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">{t('exp')}</span> : null}
-                </span>
-                {badge ? (
-                  <span className="ml-2 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white tabular-nums">
-                    {badge}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-          {groups.length > 0 ? (
-            <div className="mt-2 hidden border-t border-neutral-200 pt-2 lg:block dark:border-neutral-800" />
-          ) : null}
-          {groups.length > 0 ? (
-            <div className="px-3 pt-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">{t('GROUPS')}</div>
-          ) : null}
-          {groups.map((g) => (
-            <div key={g.key} className="contents">
-              {(['members', 'proposals'] as const).map((kind) => {
-                const key = `g:${g.key}:${kind}`;
-                return (
-                  <button
-                    key={key}
-                    onClick={() => openGroupView(key)}
-                    className={`flex w-auto shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm lg:w-full ${
-                      rawView === key ? 'bg-emerald-600 font-medium text-white' : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'
-                    }`}
-                  >
-                    <NavIcon name={kind === 'members' ? 'circle-user' : 'clipboard'} className="h-4 w-4 opacity-80" />
-                    {g.name} {kind === 'members' ? t('members') : t('proposals')}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-          {scanNav(!groupMatch && view === 'scantool')}
-        </nav>
+        <NavMenu
+          sections={assembleNav(
+            NAV.filter((n) => !n.publicOnly && (!n.boardOnly || isBoard) && (!n.governanceOnly || SCORE_ENABLED) && (!n.scanGated || scanToolOn)),
+            (n) => ({
+              id: n.key,
+              label: t(n.label),
+              icon: n.icon,
+              active: !groupMatch && view === n.key,
+              experimental: n.experimental,
+              // §20 — mirror the in-area to-do count next to "My area".
+              badge: n.key === 'me' && myAreaTodo > 0 ? myAreaTodo : 0,
+              onClick: () => setView(n.key),
+            }),
+          )}
+        />
         <div className="mt-6 border-t border-neutral-200 pt-3 text-xs text-neutral-400 dark:border-neutral-800">
           <HealthBadge />
         </div>
@@ -411,6 +420,10 @@ export function HomeShell() {
           <InternalProposals />
         ) : view === 'rules' ? (
           <RuleDocuments />
+        ) : view === 'meetingnotes' ? (
+          <MeetingNotes />
+        ) : view === 'meetingnotesadmin' && isBoard ? (
+          <MeetingNotesAdmin />
         ) : view === 'decisions' ? (
           <Decisions />
         ) : view === 'proposalchecker' && SCORE_ENABLED ? (

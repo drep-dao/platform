@@ -24,6 +24,7 @@ import { EventsModule } from './events/events.module';
 import { GroupsModule } from './groups/groups.module';
 import { DeployModule } from './deploy/deploy.module';
 import { RuleDocumentsModule } from './rule-documents/rule-documents.module';
+import { MeetingNotesModule } from './meeting-notes/meeting-notes.module';
 import { SubcategoriesModule } from './subcategories/subcategories.module';
 import { DecisionsModule } from './decisions/decisions.module';
 import { ProposalCheckerModule } from './proposal-checker/proposal-checker.module';
@@ -60,6 +61,7 @@ import { CommentsModule } from './comments/comments.module';
     PreferencesModule,
     DeployModule,
     RuleDocumentsModule,
+    MeetingNotesModule,
     SubcategoriesModule,
     DecisionsModule,
     ProposalCheckerModule,

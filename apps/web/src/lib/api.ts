@@ -2313,6 +2313,73 @@ export const ruleDocumentsApi = {
     request<{ text: string; chars: number }>('/rule-documents/fetch-link', { method: 'POST', body: JSON.stringify({ url }) }),
 };
 
+// Meeting notes & documents — a board-curated document library (meeting notes, minutes, reports…).
+// Reads are public; every mutation is board-only. Attachments reuse AddAttachmentInput.
+export type MeetingDocType = 'MEETING_NOTES' | 'REPORT' | 'POLICY' | 'OTHER';
+export type MeetingLabelColor = 'neutral' | 'emerald' | 'sky' | 'violet' | 'amber' | 'rose';
+export interface MeetingLabel {
+  id: string;
+  name: string;
+  color: string; // MeetingLabelColor token
+}
+export interface MeetingAttachment {
+  id: string;
+  source: string; // UPLOAD | LINK
+  title: string | null;
+  fileName: string | null;
+  mimeType: string | null;
+  sourceUrl: string | null;
+  hasFile: boolean;
+  extractedText: string;
+}
+export interface MeetingDocSummary {
+  id: string;
+  title: string;
+  docType: string;
+  createdAt: string;
+  updatedAt: string;
+  attachmentCount: number;
+  hasBody: boolean;
+  labels: MeetingLabel[];
+}
+export interface MeetingDocDetail {
+  id: string;
+  title: string;
+  docType: string;
+  bodyMd: string;
+  displayFilesInline: boolean;
+  createdAt: string;
+  updatedAt: string;
+  labels: MeetingLabel[];
+  attachments: MeetingAttachment[];
+}
+export const meetingNotesApi = {
+  list: (type?: string) => request<MeetingDocSummary[]>(`/meeting-notes${type ? `?type=${type}` : ''}`),
+  get: (id: string) => request<MeetingDocDetail>(`/meeting-notes/${id}`),
+  create: (input: { title: string; docType: string; bodyMd?: string; displayFilesInline?: boolean; attachments?: AddAttachmentInput[]; labelIds?: string[] }) =>
+    request<MeetingDocDetail>('/meeting-notes', { method: 'POST', body: JSON.stringify(input) }),
+  update: (id: string, input: { title?: string; docType?: string; bodyMd?: string; displayFilesInline?: boolean; labelIds?: string[] }) =>
+    request<MeetingDocDetail>(`/meeting-notes/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
+  remove: (id: string) => request<{ ok: boolean }>(`/meeting-notes/${id}`, { method: 'DELETE' }),
+  addAttachment: (id: string, input: AddAttachmentInput) =>
+    request<MeetingDocDetail>(`/meeting-notes/${id}/attachments`, { method: 'POST', body: JSON.stringify(input) }),
+  removeAttachment: (id: string, attId: string) =>
+    request<MeetingDocDetail>(`/meeting-notes/${id}/attachments/${attId}`, { method: 'DELETE' }),
+  renameAttachment: (id: string, attId: string, title: string) =>
+    request<MeetingDocDetail>(`/meeting-notes/${id}/attachments/${attId}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
+  attachmentFile: (id: string, attId: string) =>
+    request<{ fileName: string | null; mimeType: string | null; dataUrl: string }>(`/meeting-notes/${id}/attachments/${attId}/file`),
+  probeLink: (url: string) =>
+    request<LinkProbe>('/meeting-notes/probe-link', { method: 'POST', body: JSON.stringify({ url }) }),
+  // Labels (board-managed).
+  labels: () => request<MeetingLabel[]>('/meeting-notes/labels'),
+  createLabel: (input: { name: string; color?: string }) =>
+    request<MeetingLabel>('/meeting-notes/labels', { method: 'POST', body: JSON.stringify(input) }),
+  updateLabel: (id: string, input: { name?: string; color?: string }) =>
+    request<MeetingLabel>(`/meeting-notes/labels/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
+  deleteLabel: (id: string) => request<{ ok: boolean }>(`/meeting-notes/labels/${id}`, { method: 'DELETE' }),
+};
+
 // §28 — Decisions (clone of the Rule Documents API).
 export interface DecisionVote {
   proposalId: string;

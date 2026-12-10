@@ -148,8 +148,18 @@ function MeetingAttachmentView({ docId, a, autoShow }: { docId: string; a: Meeti
 // ── reader: the detail view ────────────────────────────────────────────────────
 function MeetingDocDetailView({ id, onBack }: { id: string; onBack: () => void }) {
   const t = useT();
+  const { get } = useUrlNav();
   const [doc, setDoc] = useState<MeetingDocDetail | null>(null);
   const [notFound, setNotFound] = useState(false);
+  const [copied, setCopied] = useState(false);
+  // A public link to THIS document — anyone (even logged out) can open it. Built from the current view
+  // (the Library's `meetingnotes`, or a group's `g:<key>:documents`) + the doc id.
+  const copyLink = async () => {
+    const view = get('view') || 'meetingnotes';
+    const url = `${window.location.origin}${window.location.pathname}?view=${view}&doc=${id}`;
+    try { await navigator.clipboard.writeText(url); } catch { /* clipboard unavailable */ }
+    setCopied(true); setTimeout(() => setCopied(false), 2500);
+  };
   useEffect(() => {
     setDoc(null); setNotFound(false);
     meetingNotesApi.get(id).then(setDoc).catch(() => setNotFound(true));
@@ -159,7 +169,12 @@ function MeetingDocDetailView({ id, onBack }: { id: string; onBack: () => void }
   const hasBody = doc.bodyMd.trim().length > 0;
   return (
     <div>
-      <button onClick={onBack} className="mb-3 text-sm text-emerald-700 hover:underline dark:text-emerald-400">← {t('Back to documents')}</button>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <button onClick={onBack} className="text-sm text-emerald-700 hover:underline dark:text-emerald-400">← {t('Back to documents')}</button>
+        <button onClick={copyLink} className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-all ${copied ? 'border-emerald-500 bg-emerald-600 text-white' : 'border-neutral-300 hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800'}`}>
+          {copied ? `✓ ${t('Link copied to your clipboard')}` : t('Copy link to this document')}
+        </button>
+      </div>
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <TypeBadge type={doc.docType} />
         {doc.labels.map((l) => <LabelChip key={l.id} l={l} />)}

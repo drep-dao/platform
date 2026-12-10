@@ -2354,9 +2354,16 @@ export interface MeetingDocDetail {
   attachments: MeetingAttachment[];
 }
 export const meetingNotesApi = {
-  list: (type?: string) => request<MeetingDocSummary[]>(`/meeting-notes${type ? `?type=${type}` : ''}`),
+  // group: '' (or omitted) = the board Library; a group key = that group's Documents.
+  list: (type?: string, group?: string) => {
+    const qs = new URLSearchParams();
+    if (type) qs.set('type', type);
+    if (group) qs.set('group', group);
+    const q = qs.toString();
+    return request<MeetingDocSummary[]>(`/meeting-notes${q ? `?${q}` : ''}`);
+  },
   get: (id: string) => request<MeetingDocDetail>(`/meeting-notes/${id}`),
-  create: (input: { title: string; docType: string; bodyMd?: string; displayFilesInline?: boolean; attachments?: AddAttachmentInput[]; labelIds?: string[] }) =>
+  create: (input: { groupKey?: string; title: string; docType: string; bodyMd?: string; displayFilesInline?: boolean; attachments?: AddAttachmentInput[]; labelIds?: string[] }) =>
     request<MeetingDocDetail>('/meeting-notes', { method: 'POST', body: JSON.stringify(input) }),
   update: (id: string, input: { title?: string; docType?: string; bodyMd?: string; displayFilesInline?: boolean; labelIds?: string[] }) =>
     request<MeetingDocDetail>(`/meeting-notes/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
@@ -2371,9 +2378,9 @@ export const meetingNotesApi = {
     request<{ fileName: string | null; mimeType: string | null; dataUrl: string }>(`/meeting-notes/${id}/attachments/${attId}/file`),
   probeLink: (url: string) =>
     request<LinkProbe>('/meeting-notes/probe-link', { method: 'POST', body: JSON.stringify({ url }) }),
-  // Labels (board-managed).
-  labels: () => request<MeetingLabel[]>('/meeting-notes/labels'),
-  createLabel: (input: { name: string; color?: string }) =>
+  // Labels, scoped per surface (group '' = Library board labels).
+  labels: (group?: string) => request<MeetingLabel[]>(`/meeting-notes/labels${group ? `?group=${encodeURIComponent(group)}` : ''}`),
+  createLabel: (input: { groupKey?: string; name: string; color?: string }) =>
     request<MeetingLabel>('/meeting-notes/labels', { method: 'POST', body: JSON.stringify(input) }),
   updateLabel: (id: string, input: { name?: string; color?: string }) =>
     request<MeetingLabel>(`/meeting-notes/labels/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),

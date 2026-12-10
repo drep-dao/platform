@@ -32,6 +32,12 @@ export class MeetingAttachmentDto {
 }
 
 export class CreateMeetingDocDto {
+  // '' = Library (board); a group key = that group's Documents (members).
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  groupKey?: string;
+
   @IsString()
   @MinLength(2)
   @MaxLength(300)
@@ -100,6 +106,12 @@ export class MeetingProbeLinkDto {
 }
 
 export class SaveMeetingLabelDto {
+  // '' = Library (board); a group key = that group's labels (members). Only used on create.
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  groupKey?: string;
+
   @IsString()
   @MinLength(1)
   @MaxLength(60)

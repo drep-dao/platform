@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   meetingNotesApi,
+  groupsApi,
   type MeetingDocSummary,
   type MeetingDocDetail,
   type MeetingAttachment,
@@ -182,7 +183,7 @@ function MeetingDocDetailView({ id, onBack }: { id: string; onBack: () => void }
 }
 
 // ── reader: the list ───────────────────────────────────────────────────────────
-export function MeetingNotes() {
+export function MeetingNotes({ groupKey = '', heading, subtitle }: { groupKey?: string; heading?: string; subtitle?: string } = {}) {
   const t = useT();
   const { get, setParams } = useUrlNav();
   const selected = get('doc');
@@ -192,8 +193,8 @@ export function MeetingNotes() {
 
   useEffect(() => {
     setDocs(null);
-    meetingNotesApi.list(typeFilter === 'all' ? undefined : typeFilter).then(setDocs).catch(() => setDocs([]));
-  }, [typeFilter]);
+    meetingNotesApi.list(typeFilter === 'all' ? undefined : typeFilter, groupKey).then(setDocs).catch(() => setDocs([]));
+  }, [typeFilter, groupKey]);
 
   if (selected) return <div className="w-full"><MeetingDocDetailView id={selected} onBack={() => setParams({ doc: null })} /></div>;
 
@@ -204,8 +205,8 @@ export function MeetingNotes() {
 
   return (
     <div className="max-w-3xl">
-      <h2 className="mb-1 text-lg font-semibold">{t('Library')}</h2>
-      <p className="mb-3 text-sm text-neutral-500">{t('Other documents the Council keeps here — meeting notes, reports, policies and more. Documents the Council formally approves live under Rule Documents and Decisions.')}</p>
+      <h2 className="mb-1 text-lg font-semibold">{heading ?? t('Library')}</h2>
+      <p className="mb-3 text-sm text-neutral-500">{subtitle ?? t('Other documents the Council keeps here — meeting notes, reports, policies and more. Documents the Council formally approves live under Rule Documents and Decisions.')}</p>
 
       <div className="mb-3 flex flex-wrap gap-1 border-b border-neutral-200 dark:border-neutral-700">
         {(['all', ...DOC_TYPES] as string[]).map((f) => (
@@ -258,7 +259,7 @@ export function MeetingNotes() {
 }
 
 // ── board: label manager ───────────────────────────────────────────────────────
-function LabelManager({ labels, reload }: { labels: MeetingLabel[]; reload: () => void }) {
+function LabelManager({ labels, reload, groupKey = '' }: { labels: MeetingLabel[]; reload: () => void; groupKey?: string }) {
   const t = useT();
   const [name, setName] = useState('');
   const [color, setColor] = useState<string>('neutral');
@@ -269,7 +270,7 @@ function LabelManager({ labels, reload }: { labels: MeetingLabel[]; reload: () =
 
   const add = async () => {
     setErr(null);
-    try { await meetingNotesApi.createLabel({ name: name.trim(), color }); setName(''); setColor('neutral'); reload(); }
+    try { await meetingNotesApi.createLabel({ groupKey, name: name.trim(), color }); setName(''); setColor('neutral'); reload(); }
     catch (e) { setErr(e instanceof Error ? e.message : t('could not save the label')); }
   };
   const startEdit = (l: MeetingLabel) => { setEditing(l.id); setEditName(l.name); setEditColor(l.color); setErr(null); };
@@ -429,7 +430,7 @@ function PreviewPane({ editId, title, docType, labels, bodyMd, displayInline, sa
   );
 }
 
-function DocEditor({ editId, allLabels, onDone, onCancel }: { editId: string | null; allLabels: MeetingLabel[]; onDone: () => void; onCancel: () => void }) {
+function DocEditor({ editId, allLabels, onDone, onCancel, groupKey = '' }: { editId: string | null; allLabels: MeetingLabel[]; onDone: () => void; onCancel: () => void; groupKey?: string }) {
   const t = useT();
   const [title, setTitle] = useState('');
   const [docType, setDocType] = useState<string>('MEETING_NOTES');
@@ -489,7 +490,7 @@ function DocEditor({ editId, allLabels, onDone, onCancel }: { editId: string | n
         await meetingNotesApi.update(editId, { title: title.trim(), docType, bodyMd, displayFilesInline: displayInline, labelIds });
       } else {
         const attachments: AddAttachmentInput[] = pending.map((a) => ({ source: a.source, url: a.url, title: a.title, dataUrl: a.dataUrl, fileName: a.fileName }));
-        await meetingNotesApi.create({ title: title.trim(), docType, bodyMd, displayFilesInline: displayInline, attachments, labelIds });
+        await meetingNotesApi.create({ groupKey, title: title.trim(), docType, bodyMd, displayFilesInline: displayInline, attachments, labelIds });
       }
       onDone();
     } catch (e) { setErr(e instanceof Error ? e.message : t('could not save the document')); }
@@ -604,14 +605,14 @@ function DocEditor({ editId, allLabels, onDone, onCancel }: { editId: string | n
 }
 
 // ── board: the management screen (under Request formatter) ──────────────────────
-export function MeetingNotesAdmin() {
+export function MeetingNotesAdmin({ groupKey = '', heading, subtitle }: { groupKey?: string; heading?: string; subtitle?: string } = {}) {
   const t = useT();
   const [labels, setLabels] = useState<MeetingLabel[]>([]);
   const [docs, setDocs] = useState<MeetingDocSummary[] | null>(null);
   const [editor, setEditor] = useState<{ id: string | null } | null>(null);
 
-  const reloadLabels = useCallback(() => { meetingNotesApi.labels().then(setLabels).catch(() => setLabels([])); }, []);
-  const reloadDocs = useCallback(() => { setDocs(null); meetingNotesApi.list().then(setDocs).catch(() => setDocs([])); }, []);
+  const reloadLabels = useCallback(() => { meetingNotesApi.labels(groupKey).then(setLabels).catch(() => setLabels([])); }, [groupKey]);
+  const reloadDocs = useCallback(() => { setDocs(null); meetingNotesApi.list(undefined, groupKey).then(setDocs).catch(() => setDocs([])); }, [groupKey]);
   useEffect(() => { reloadLabels(); reloadDocs(); }, [reloadLabels, reloadDocs]);
 
   const del = async (id: string) => {
@@ -622,11 +623,11 @@ export function MeetingNotesAdmin() {
   return (
     <div className="w-full space-y-4">
       <div>
-        <h2 className="text-lg font-semibold">{t('Library (other documents)')}</h2>
-        <p className="mt-1 text-sm text-neutral-500">{t('Upload and manage documents everyone can read, and the labels used to organise them. For documents the Council formally approves, use Rule Documents or Decisions instead.')}</p>
+        <h2 className="text-lg font-semibold">{heading ?? t('Library (other documents)')}</h2>
+        <p className="mt-1 text-sm text-neutral-500">{subtitle ?? t('Upload and manage documents everyone can read, and the labels used to organise them. For documents the Council formally approves, use Rule Documents or Decisions instead.')}</p>
       </div>
 
-      <LabelManager labels={labels} reload={reloadLabels} />
+      <LabelManager labels={labels} reload={reloadLabels} groupKey={groupKey} />
 
       <div className="rounded-lg border border-neutral-200 p-4 dark:border-neutral-800">
         <div className="mb-3 flex items-center justify-between">
@@ -640,6 +641,7 @@ export function MeetingNotesAdmin() {
           <DocEditor
             editId={editor.id}
             allLabels={labels}
+            groupKey={groupKey}
             onDone={() => { setEditor(null); reloadDocs(); }}
             onCancel={() => setEditor(null)}
           />
@@ -669,5 +671,31 @@ export function MeetingNotesAdmin() {
         )}
       </div>
     </div>
+  );
+}
+
+// ── group-scoped "Documents" (e.g. OG) — reuses the Library surfaces with a group scope ──────────
+// Reader mode: anyone can read a group's documents. Manage mode: only ADMITTED members of the group
+// (the backend enforces it too; this just hides the forms from non-members on a direct link).
+export function GroupDocuments({ groupKey, manage = false }: { groupKey: string; manage?: boolean }) {
+  const t = useT();
+  const [canManage, setCanManage] = useState<boolean | null>(manage ? null : false);
+  useEffect(() => {
+    if (!manage) return;
+    setCanManage(null);
+    groupsApi.membership(groupKey).then((r) => setCanManage(r.membership?.status === 'ADMITTED')).catch(() => setCanManage(false));
+  }, [manage, groupKey]);
+
+  if (!manage) {
+    return <MeetingNotes groupKey={groupKey} heading={t('Documents')} subtitle={t('Documents shared by this group — reports, notes, policies and more.')} />;
+  }
+  if (canManage === null) return <p className="text-sm text-neutral-500">{t('Loading…')}</p>;
+  if (!canManage) return <p className="max-w-3xl text-sm text-neutral-500">{t('Only members of this group can manage its documents.')}</p>;
+  return (
+    <MeetingNotesAdmin
+      groupKey={groupKey}
+      heading={t('Document manage')}
+      subtitle={t('Upload and manage this group’s documents (any member can), and the labels used to organise them.')}
+    />
   );
 }

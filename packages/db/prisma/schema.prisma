@@ -705,8 +705,11 @@ model RuleDocumentComment {
 // keep the blast radius small — the reader list only needs date / type / labels / title.
 model MeetingDocument {
   id                 String   @id @default(uuid()) @db.Uuid
+  // Scope: '' = the board-curated Library; a group key (e.g. "alpha-growth-ogs") = that group's
+  // "Documents", uploaded by its members. Keeps one model/table for both surfaces.
+  groupKey           String   @default("") @map("group_key")
   title              String
-  docType            String   @default("MEETING_NOTES") @map("doc_type") // MEETING_NOTES | MINUTES | REPORT | POLICY | OTHER
+  docType            String   @default("MEETING_NOTES") @map("doc_type") // MEETING_NOTES | REPORT | POLICY | OTHER
   bodyMd             String   @default("") @map("body_md") @db.Text
   displayFilesInline Boolean  @default(true) @map("display_files_inline")
   createdByUserId    String   @map("created_by_user_id") @db.Uuid
@@ -716,8 +719,8 @@ model MeetingDocument {
   attachments MeetingDocumentAttachment[]
   labels      MeetingDocumentLabelLink[]
 
-  @@index([docType, createdAt(sort: Desc)])
-  @@index([createdAt(sort: Desc)])
+  @@index([groupKey, createdAt(sort: Desc)])
+  @@index([groupKey, docType, createdAt(sort: Desc)])
   @@map("meeting_document")
 }
 
@@ -742,17 +745,19 @@ model MeetingDocumentAttachment {
   @@map("meeting_document_attachment")
 }
 
-// A board-managed label the board creates/edits and applies to meeting documents. `color` is a
-// token name (neutral | emerald | sky | violet | amber | rose) the chip renders in.
+// A label applied to meeting documents, scoped per surface via `groupKey` ('' = Library, managed by
+// the board; a group key = that group's labels, managed by its members). `color` is a token name
+// (neutral | emerald | sky | violet | amber | rose) the chip renders in.
 model MeetingLabel {
   id        String   @id @default(uuid()) @db.Uuid
+  groupKey  String   @default("") @map("group_key")
   name      String
   color     String   @default("neutral")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   documents MeetingDocumentLabelLink[]
 
-  @@unique([name])
+  @@unique([groupKey, name])
   @@map("meeting_label")
 }
 

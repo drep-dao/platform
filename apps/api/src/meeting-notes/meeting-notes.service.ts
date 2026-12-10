@@ -1,5 +1,6 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { BoardService } from '../auth/board.service';
 import { extractText, parseDataUrl, fetchAndExtract } from '../proposal-checker/text-extract';
 import { MEETING_DOC_TYPES, MEETING_LABEL_COLORS } from './dto';
 
@@ -8,46 +9,76 @@ const MAX_UPLOAD_BYTES = 6 * 1024 * 1024;
 type AttachmentInput = { source: string; title?: string; dataUrl?: string; fileName?: string; url?: string };
 
 /**
- * Meeting notes & documents — a board-curated document library. The board uploads documents (a file
- * and/or a link such as a shared Google Doc) with a type and labels; everyone reads them. There is
- * NO vote / hash / lifecycle (unlike §27 Rule Documents) — this is a plain, tagged library.
- * Mutations are board-only (enforced by BoardGuard in the controller); reads are public.
+ * Meeting documents, two surfaces sharing one model via `groupKey`:
+ *  - '' (empty)  → the board-curated "Library" (board writes).
+ *  - a group key → that group's "Documents" (any ADMITTED group member writes).
+ * Reads are public; writes are gated by `assertCanWrite`. No vote/hash/lifecycle — a tagged library.
  */
 @Injectable()
 export class MeetingNotesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly board: BoardService,
+  ) {}
 
   private normType(t: string): string {
     return (MEETING_DOC_TYPES as readonly string[]).includes(t) ? t : 'MEETING_NOTES';
+  }
+
+  private scopeOf(groupKey?: string | null): string {
+    return (groupKey ?? '').trim();
+  }
+
+  /** Is the user an ADMITTED member of the group with this key? */
+  private async isGroupMember(groupKey: string, userId: string): Promise<boolean> {
+    const g = await this.prisma.group.findUnique({ where: { key: groupKey }, select: { id: true } });
+    if (!g) return false;
+    const m = await this.prisma.groupMember.findUnique({
+      where: { groupId_userId: { groupId: g.id, userId } },
+      select: { status: true },
+    });
+    return m?.status === 'ADMITTED';
+  }
+
+  /** Library ('' scope) → board members only. A group scope → any admitted member of that group. */
+  private async assertCanWrite(userId: string, groupKey: string): Promise<void> {
+    if (groupKey) {
+      if (!(await this.isGroupMember(groupKey, userId))) throw new ForbiddenException('only members of this group can manage its documents');
+    } else if (!(await this.board.isBoardMember(userId))) {
+      throw new ForbiddenException('board members only');
+    }
   }
 
   private labelChip(l: { id: string; name: string; color: string }) {
     return { id: l.id, name: l.name, color: l.color };
   }
 
-  // ---- labels (board-managed taxonomy) ----
+  // ---- labels (scoped per surface) ----
 
-  async listLabels() {
-    const rows = await this.prisma.meetingLabel.findMany({ orderBy: { name: 'asc' } });
+  async listLabels(groupKey?: string) {
+    const rows = await this.prisma.meetingLabel.findMany({ where: { groupKey: this.scopeOf(groupKey) }, orderBy: { name: 'asc' } });
     return rows.map((l) => this.labelChip(l));
   }
 
-  async createLabel(dto: { name: string; color?: string }) {
+  async createLabel(userId: string, dto: { name: string; color?: string; groupKey?: string }) {
+    const scope = this.scopeOf(dto.groupKey);
+    await this.assertCanWrite(userId, scope);
     const name = dto.name.trim();
     if (!name) throw new BadRequestException('label name is required');
     const color = (MEETING_LABEL_COLORS as readonly string[]).includes(dto.color ?? '') ? (dto.color as string) : 'neutral';
-    const existing = await this.prisma.meetingLabel.findUnique({ where: { name } });
+    const existing = await this.prisma.meetingLabel.findUnique({ where: { groupKey_name: { groupKey: scope, name } } });
     if (existing) throw new BadRequestException('a label with this name already exists');
-    const l = await this.prisma.meetingLabel.create({ data: { name, color } });
+    const l = await this.prisma.meetingLabel.create({ data: { groupKey: scope, name, color } });
     return this.labelChip(l);
   }
 
-  async updateLabel(id: string, dto: { name?: string; color?: string }) {
+  async updateLabel(userId: string, id: string, dto: { name?: string; color?: string }) {
     const l = await this.prisma.meetingLabel.findUnique({ where: { id } });
     if (!l) throw new NotFoundException('label not found');
+    await this.assertCanWrite(userId, l.groupKey);
     const name = dto.name?.trim();
     if (name && name !== l.name) {
-      const clash = await this.prisma.meetingLabel.findUnique({ where: { name } });
+      const clash = await this.prisma.meetingLabel.findUnique({ where: { groupKey_name: { groupKey: l.groupKey, name } } });
       if (clash) throw new BadRequestException('a label with this name already exists');
     }
     const color = dto.color && (MEETING_LABEL_COLORS as readonly string[]).includes(dto.color) ? dto.color : undefined;
@@ -58,26 +89,25 @@ export class MeetingNotesService {
     return this.labelChip(updated);
   }
 
-  async deleteLabel(id: string) {
+  async deleteLabel(userId: string, id: string) {
     const l = await this.prisma.meetingLabel.findUnique({ where: { id } });
     if (!l) throw new NotFoundException('label not found');
-    // The join rows cascade-delete, so the label simply disappears from any documents it was on.
-    await this.prisma.meetingLabel.delete({ where: { id } });
+    await this.assertCanWrite(userId, l.groupKey);
+    await this.prisma.meetingLabel.delete({ where: { id } }); // link rows cascade
     return { ok: true };
   }
 
   // ---- documents ----
 
-  /** Public list: newest first, with type + labels + attachment count (no heavy body/file data). */
-  async list(filterType?: string) {
-    const where = filterType && (MEETING_DOC_TYPES as readonly string[]).includes(filterType) ? { docType: filterType } : {};
+  /** Public list for one surface: newest first, with type + labels + attachment count. */
+  async list(groupKey?: string, filterType?: string) {
+    const scope = this.scopeOf(groupKey);
+    const where: { groupKey: string; docType?: string } = { groupKey: scope };
+    if (filterType && (MEETING_DOC_TYPES as readonly string[]).includes(filterType)) where.docType = filterType;
     const docs = await this.prisma.meetingDocument.findMany({
       where,
       orderBy: { createdAt: 'desc' },
-      include: {
-        labels: { include: { label: true } },
-        _count: { select: { attachments: true } },
-      },
+      include: { labels: { include: { label: true } }, _count: { select: { attachments: true } } },
     });
     return docs.map((d) => ({
       id: d.id,
@@ -94,10 +124,7 @@ export class MeetingNotesService {
   async getOne(id: string) {
     const doc = await this.prisma.meetingDocument.findUnique({
       where: { id },
-      include: {
-        labels: { include: { label: true } },
-        attachments: { orderBy: { sortIdx: 'asc' } },
-      },
+      include: { labels: { include: { label: true } }, attachments: { orderBy: { sortIdx: 'asc' } } },
     });
     if (!doc) throw new NotFoundException('document not found');
     return {
@@ -122,8 +149,7 @@ export class MeetingNotesService {
     };
   }
 
-  /** Ingest one attachment — UPLOAD (store the data URL + best-effort extracted text) or LINK (store
-   *  the URL + best-effort fetched text). Mirrors the Rule Documents ingestion. */
+  /** Ingest one attachment — UPLOAD (data URL + extracted text) or LINK (URL + fetched text). */
   private async ingestAttachment(documentId: string, dto: AttachmentInput, sortIdx: number) {
     if (dto.source === 'UPLOAD') {
       const parsed = parseDataUrl(dto.dataUrl ?? '');
@@ -161,10 +187,10 @@ export class MeetingNotesService {
     });
   }
 
-  /** Set the document's labels to exactly `labelIds` (ignores unknown ids). */
-  private async setLabels(documentId: string, labelIds: string[] | undefined) {
+  /** Set the document's labels to exactly `labelIds` (within the same scope; unknown/other-scope ignored). */
+  private async setLabels(documentId: string, scope: string, labelIds: string[] | undefined) {
     if (labelIds === undefined) return;
-    const valid = await this.prisma.meetingLabel.findMany({ where: { id: { in: labelIds } }, select: { id: true } });
+    const valid = await this.prisma.meetingLabel.findMany({ where: { id: { in: labelIds }, groupKey: scope }, select: { id: true } });
     const ids = valid.map((v) => v.id);
     await this.prisma.$transaction([
       this.prisma.meetingDocumentLabelLink.deleteMany({ where: { documentId } }),
@@ -172,9 +198,12 @@ export class MeetingNotesService {
     ]);
   }
 
-  async create(userId: string, dto: { title: string; docType: string; bodyMd?: string; displayFilesInline?: boolean; attachments?: AttachmentInput[]; labelIds?: string[] }) {
+  async create(userId: string, dto: { groupKey?: string; title: string; docType: string; bodyMd?: string; displayFilesInline?: boolean; attachments?: AttachmentInput[]; labelIds?: string[] }) {
+    const scope = this.scopeOf(dto.groupKey);
+    await this.assertCanWrite(userId, scope);
     const doc = await this.prisma.meetingDocument.create({
       data: {
+        groupKey: scope,
         title: dto.title.trim(),
         docType: this.normType(dto.docType),
         bodyMd: dto.bodyMd ?? '',
@@ -184,13 +213,20 @@ export class MeetingNotesService {
     });
     const items = dto.attachments ?? [];
     for (let i = 0; i < items.length; i++) await this.ingestAttachment(doc.id, items[i], i);
-    await this.setLabels(doc.id, dto.labelIds);
+    await this.setLabels(doc.id, scope, dto.labelIds);
     return this.getOne(doc.id);
   }
 
-  async update(id: string, dto: { title?: string; docType?: string; bodyMd?: string; displayFilesInline?: boolean; labelIds?: string[] }) {
+  /** The document + the caller's right to write it (board for Library, member for a group). */
+  private async writableDoc(userId: string, id: string) {
     const doc = await this.prisma.meetingDocument.findUnique({ where: { id } });
     if (!doc) throw new NotFoundException('document not found');
+    await this.assertCanWrite(userId, doc.groupKey);
+    return doc;
+  }
+
+  async update(userId: string, id: string, dto: { title?: string; docType?: string; bodyMd?: string; displayFilesInline?: boolean; labelIds?: string[] }) {
+    const doc = await this.writableDoc(userId, id);
     await this.prisma.meetingDocument.update({
       where: { id },
       data: {
@@ -200,33 +236,33 @@ export class MeetingNotesService {
         ...(dto.displayFilesInline !== undefined ? { displayFilesInline: dto.displayFilesInline } : {}),
       },
     });
-    await this.setLabels(id, dto.labelIds);
+    await this.setLabels(id, doc.groupKey, dto.labelIds);
     return this.getOne(id);
   }
 
-  async remove(id: string) {
-    const doc = await this.prisma.meetingDocument.findUnique({ where: { id }, select: { id: true } });
-    if (!doc) throw new NotFoundException('document not found');
+  async remove(userId: string, id: string) {
+    await this.writableDoc(userId, id);
     await this.prisma.meetingDocument.delete({ where: { id } }); // attachments + label links cascade
     return { ok: true };
   }
 
-  async addAttachment(id: string, dto: AttachmentInput) {
-    const doc = await this.prisma.meetingDocument.findUnique({ where: { id }, select: { id: true } });
-    if (!doc) throw new NotFoundException('document not found');
+  async addAttachment(userId: string, id: string, dto: AttachmentInput) {
+    await this.writableDoc(userId, id);
     const count = await this.prisma.meetingDocumentAttachment.count({ where: { documentId: id } });
     await this.ingestAttachment(id, dto, count);
     return this.getOne(id);
   }
 
-  async removeAttachment(id: string, attachmentId: string) {
+  async removeAttachment(userId: string, id: string, attachmentId: string) {
+    await this.writableDoc(userId, id);
     const att = await this.prisma.meetingDocumentAttachment.findUnique({ where: { id: attachmentId } });
     if (!att || att.documentId !== id) throw new NotFoundException('attachment not found');
     await this.prisma.meetingDocumentAttachment.delete({ where: { id: attachmentId } });
     return this.getOne(id);
   }
 
-  async renameAttachment(id: string, attachmentId: string, title: string) {
+  async renameAttachment(userId: string, id: string, attachmentId: string, title: string) {
+    await this.writableDoc(userId, id);
     const att = await this.prisma.meetingDocumentAttachment.findUnique({ where: { id: attachmentId } });
     if (!att || att.documentId !== id) throw new NotFoundException('attachment not found');
     await this.prisma.meetingDocumentAttachment.update({ where: { id: attachmentId }, data: { title: title.trim().slice(0, 300) } });

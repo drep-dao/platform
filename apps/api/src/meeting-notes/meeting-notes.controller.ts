@@ -1,6 +1,5 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { BoardGuard } from '../auth/board.guard';
 import { CurrentUser, type AuthContext } from '../auth/current-user.decorator';
 import { MeetingNotesService } from './meeting-notes.service';
 import {
@@ -12,49 +11,49 @@ import {
   UpdateMeetingDocDto,
 } from './dto';
 
-// Meeting notes & documents. Reads are public (anyone can browse the library); every mutation is
-// board-only (JwtAuthGuard + BoardGuard). `labels` / `probe-link` are declared before `:id` so they
-// are not captured by the id route.
+// Meeting documents (Library + per-group "Documents"). Reads are public; every mutation requires auth
+// and the service enforces the right to write (board for the Library '' scope, an admitted group
+// member for a group scope). `labels` / `probe-link` are declared before `:id`.
 @Controller('meeting-notes')
 export class MeetingNotesController {
   constructor(private readonly svc: MeetingNotesService) {}
 
   @Get()
-  list(@Query('type') type?: string) {
-    return this.svc.list(type);
+  list(@Query('type') type?: string, @Query('group') group?: string) {
+    return this.svc.list(group, type);
   }
 
   @Get('labels')
-  listLabels() {
-    return this.svc.listLabels();
+  listLabels(@Query('group') group?: string) {
+    return this.svc.listLabels(group);
   }
 
   @Post('labels')
-  @UseGuards(JwtAuthGuard, BoardGuard)
-  createLabel(@Body() dto: SaveMeetingLabelDto) {
-    return this.svc.createLabel(dto);
+  @UseGuards(JwtAuthGuard)
+  createLabel(@CurrentUser() ctx: AuthContext, @Body() dto: SaveMeetingLabelDto) {
+    return this.svc.createLabel(ctx.userId, dto);
   }
 
   @Patch('labels/:id')
-  @UseGuards(JwtAuthGuard, BoardGuard)
-  updateLabel(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SaveMeetingLabelDto) {
-    return this.svc.updateLabel(id, dto);
+  @UseGuards(JwtAuthGuard)
+  updateLabel(@CurrentUser() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SaveMeetingLabelDto) {
+    return this.svc.updateLabel(ctx.userId, id, dto);
   }
 
   @Delete('labels/:id')
-  @UseGuards(JwtAuthGuard, BoardGuard)
-  deleteLabel(@Param('id', ParseUUIDPipe) id: string) {
-    return this.svc.deleteLabel(id);
+  @UseGuards(JwtAuthGuard)
+  deleteLabel(@CurrentUser() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.deleteLabel(ctx.userId, id);
   }
 
   @Post('probe-link')
-  @UseGuards(JwtAuthGuard, BoardGuard)
+  @UseGuards(JwtAuthGuard)
   probeLink(@Body() dto: MeetingProbeLinkDto) {
     return this.svc.probeLink(dto.url);
   }
 
   @Post()
-  @UseGuards(JwtAuthGuard, BoardGuard)
+  @UseGuards(JwtAuthGuard)
   create(@CurrentUser() ctx: AuthContext, @Body() dto: CreateMeetingDocDto) {
     return this.svc.create(ctx.userId, dto);
   }
@@ -65,33 +64,33 @@ export class MeetingNotesController {
   }
 
   @Patch(':id')
-  @UseGuards(JwtAuthGuard, BoardGuard)
-  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateMeetingDocDto) {
-    return this.svc.update(id, dto);
+  @UseGuards(JwtAuthGuard)
+  update(@CurrentUser() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateMeetingDocDto) {
+    return this.svc.update(ctx.userId, id, dto);
   }
 
   @Delete(':id')
-  @UseGuards(JwtAuthGuard, BoardGuard)
-  remove(@Param('id', ParseUUIDPipe) id: string) {
-    return this.svc.remove(id);
+  @UseGuards(JwtAuthGuard)
+  remove(@CurrentUser() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.remove(ctx.userId, id);
   }
 
   @Post(':id/attachments')
-  @UseGuards(JwtAuthGuard, BoardGuard)
-  addAttachment(@Param('id', ParseUUIDPipe) id: string, @Body() dto: MeetingAttachmentDto) {
-    return this.svc.addAttachment(id, dto);
+  @UseGuards(JwtAuthGuard)
+  addAttachment(@CurrentUser() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MeetingAttachmentDto) {
+    return this.svc.addAttachment(ctx.userId, id, dto);
   }
 
   @Delete(':id/attachments/:attId')
-  @UseGuards(JwtAuthGuard, BoardGuard)
-  removeAttachment(@Param('id', ParseUUIDPipe) id: string, @Param('attId', ParseUUIDPipe) attId: string) {
-    return this.svc.removeAttachment(id, attId);
+  @UseGuards(JwtAuthGuard)
+  removeAttachment(@CurrentUser() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Param('attId', ParseUUIDPipe) attId: string) {
+    return this.svc.removeAttachment(ctx.userId, id, attId);
   }
 
   @Patch(':id/attachments/:attId')
-  @UseGuards(JwtAuthGuard, BoardGuard)
-  renameAttachment(@Param('id', ParseUUIDPipe) id: string, @Param('attId', ParseUUIDPipe) attId: string, @Body() dto: MeetingRenameAttachmentDto) {
-    return this.svc.renameAttachment(id, attId, dto.title);
+  @UseGuards(JwtAuthGuard)
+  renameAttachment(@CurrentUser() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Param('attId', ParseUUIDPipe) attId: string, @Body() dto: MeetingRenameAttachmentDto) {
+    return this.svc.renameAttachment(ctx.userId, id, attId, dto.title);
   }
 
   @Get(':id/attachments/:attId/file')

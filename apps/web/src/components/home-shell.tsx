@@ -21,7 +21,7 @@ import { OnChainProofs } from './on-chain-proofs';
 import { TreasuryOverview } from './treasury-overview';
 import { InternalProposals } from './internal-proposals';
 import { RuleDocuments } from './rule-documents';
-import { MeetingNotes, MeetingNotesAdmin } from './meeting-notes';
+import { MeetingNotes, MeetingNotesAdmin, GroupDocuments } from './meeting-notes';
 import { Decisions } from './decisions';
 import { ProposalChecker, ProposalScoreSetup } from './proposal-checker';
 import { RequestsSection } from './requests-section';
@@ -159,12 +159,19 @@ export function HomeShell() {
   // §29 — configurable groups add dynamic left-nav items ("<Name> members" / "<Name> proposals").
   const [groups, setGroups] = useState<GroupConfig[]>([]);
   useEffect(() => { if (GROUPS_ENABLED) groupsApi.listActive().then(setGroups).catch(() => setGroups([])); }, []);
+  // Groups where the signed-in user is an ADMITTED member → they get that group's "Document manage"
+  // nav item (any member may upload). Empty when logged out.
+  const [myGroupKeys, setMyGroupKeys] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (!GROUPS_ENABLED || !profile) { setMyGroupKeys(new Set()); return; }
+    groupsApi.mine().then((rows) => setMyGroupKeys(new Set(rows.filter((r) => r.status === 'ADMITTED').map((r) => r.groupKey)))).catch(() => setMyGroupKeys(new Set()));
+  }, [profile]);
   // Whether the board has switched the public pay-to-scan tool on — gates its left-nav item (the
   // teaser box self-hides on the same flag). Fetched once; the nav item appears below the groups.
   const [scanToolOn, setScanToolOn] = useState(false);
   useEffect(() => { if (SCORE_ENABLED) proposalCheckerApi.scanTool().then((s) => setScanToolOn(!!s.enabled)).catch(() => setScanToolOn(false)); }, []);
   const rawView = get('view') ?? 'overview';
-  const groupMatch = /^g:([a-z0-9-]+):(members|proposals)$/.exec(rawView);
+  const groupMatch = /^g:([a-z0-9-]+):(members|proposals|documents|docmanage)$/.exec(rawView);
   const openGroupView = (key: string) => setParams({ view: key, tab: null, round: null, proposal: null, ip: null, expert: null, doc: null, gp: null, score: null });
   // Switching the menu (or signing in as a different user) clears all sub-navigation —
   // tab inside My-area, opened round / funding proposal, opened internal proposal (`ip`).
@@ -230,21 +237,25 @@ export function HomeShell() {
     return () => document.body.classList.remove('shell-public', 'shell-member');
   }, [isPublicShell]);
 
-  // Configured working-group sections (e.g. OG) — each group becomes its own collapsible section
-  // with its Members + Proposals pages. Shown in both shells; inserted after Treasury by assembleNav.
-  const groupSections: NavSectionR[] = groups.map((g) => ({
-    title: g.name,
-    entries: (['members', 'proposals'] as const).map((kind) => {
-      const key = `g:${g.key}:${kind}`;
-      return {
-        id: key,
-        label: kind === 'members' ? t('Members') : t('Proposals'),
-        icon: kind === 'members' ? 'circle-user' : 'clipboard',
-        active: rawView === key,
-        onClick: () => openGroupView(key),
-      } as NavEntry;
-    }),
-  }));
+  // Configured working-group sections (e.g. OG) — each group becomes its own collapsible section with
+  // its Members / Proposals / Documents pages (+ "Document manage" for its admitted members). Shown in
+  // both shells; inserted after Treasury by assembleNav.
+  const GROUP_KINDS: { kind: string; label: string; icon: string }[] = [
+    { kind: 'members', label: t('Members'), icon: 'circle-user' },
+    { kind: 'proposals', label: t('Proposals'), icon: 'clipboard' },
+    { kind: 'documents', label: t('Documents'), icon: 'documents' },
+  ];
+  const groupSections: NavSectionR[] = groups.map((g) => {
+    const kinds = [...GROUP_KINDS];
+    if (myGroupKeys.has(g.key)) kinds.push({ kind: 'docmanage', label: t('Document manage'), icon: 'documents' });
+    return {
+      title: g.name,
+      entries: kinds.map(({ kind, label, icon }) => {
+        const key = `g:${g.key}:${kind}`;
+        return { id: key, label, icon, active: rawView === key, onClick: () => openGroupView(key) } as NavEntry;
+      }),
+    };
+  });
   // Build the ordered, collapsible section list from the already-filtered items + the group sections
   // (which slot in right after Treasury).
   const assembleNav = (items: NavItem[], makeEntry: (n: NavItem) => NavEntry): NavSectionR[] => {
@@ -314,7 +325,7 @@ export function HomeShell() {
           {/* A shared group-proposal deep link (?view=g:<key>:proposals&gp=<id>) must open for anyone,
               logged in or not — group proposals/results are public (on-chain anchored), read-only here. */}
           {groupMatch ? (
-            groupMatch[2] === 'members' ? <GroupMembers groupKey={groupMatch[1]} /> : <GroupProposals groupKey={groupMatch[1]} />
+            groupMatch[2] === 'members' ? <GroupMembers groupKey={groupMatch[1]} /> : groupMatch[2] === 'documents' ? <GroupDocuments groupKey={groupMatch[1]} /> : groupMatch[2] === 'docmanage' ? <GroupDocuments groupKey={groupMatch[1]} manage /> : <GroupProposals groupKey={groupMatch[1]} />
           ) : rawView === 'internal' ? (
             /* A shared internal-proposal link (?view=internal&ip=<id>) opens for anyone — public read-only. */
             <InternalProposals />
@@ -399,7 +410,7 @@ export function HomeShell() {
           top of whatever view is selected, so proposal URLs are shareable from anywhere. */}
       <main key={`${rawView}-${viewNonce}`} className="order-last min-w-0 flex-1 lg:order-none">
         {groupMatch ? (
-          groupMatch[2] === 'members' ? <GroupMembers groupKey={groupMatch[1]} /> : <GroupProposals groupKey={groupMatch[1]} />
+          groupMatch[2] === 'members' ? <GroupMembers groupKey={groupMatch[1]} /> : groupMatch[2] === 'documents' ? <GroupDocuments groupKey={groupMatch[1]} /> : groupMatch[2] === 'docmanage' ? <GroupDocuments groupKey={groupMatch[1]} manage /> : <GroupProposals groupKey={groupMatch[1]} />
         ) : view === 'landing' ? (
           <PublicLanding onConnect={() => setView('me')} onExplore={() => setView('members')} onOpenScore={SCORE_ENABLED ? () => setView("proposalchecker") : undefined} onOpenVote={(id) => setParams({ view: 'internal', ip: id, tab: null, round: null, proposal: null, expert: null, doc: null, gp: null })} onOpenGroupVote={(key, id) => setParams({ view: `g:${key}:proposals`, gp: id, tab: null, round: null, proposal: null, expert: null, doc: null, ip: null })} />
         ) : view === 'overview' ? (

@@ -194,7 +194,9 @@ function RequestCard({ r, isBoard, mine, onEdit, onChanged }: { r: RequestView; 
             <span className="text-sm font-medium text-emerald-700 hover:underline dark:text-emerald-400">{d.submitter}</span>
             <span className="text-xs text-neutral-400">{t('view profile →')}</span>
           </button>
-          {(isBoard || mine) ? <MissingRequiredFields r={d} mine={mine} /> : null}
+          {/* Only while the request can still be completed (New/Draft): once it is Accepted/Done/Rejected
+              the submitter can no longer edit, so the "complete while New" nag would be moot + misleading. */}
+          {(isBoard || mine) && (d.status === 'DRAFT' || d.status === 'ACTIVE') ? <MissingRequiredFields r={d} mine={mine} /> : null}
           <RequestFieldsView r={d} />
           {r.expectedResponseAt ? <p className="text-xs text-neutral-500">{t('Response expected by:')} <span className={`font-medium ${new Date(r.expectedResponseAt).getTime() < Date.now() && r.status === 'ACTIVE' ? 'text-red-600 dark:text-red-400' : 'text-neutral-700 dark:text-neutral-300'}`}>{fmtDateTime(r.expectedResponseAt)}</span></p> : null}
 

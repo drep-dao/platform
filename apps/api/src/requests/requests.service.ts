@@ -324,6 +324,26 @@ export class RequestsService {
     return this.get(id, userId);
   }
 
+  /** §R2 — the kind's CURRENT required fields that are still empty in this request's snapshot (by
+   *  label). A date element maps to expectedResponseAt. Used to gate publishing. */
+  private async missingRequiredLabels(kind: string, fields: unknown, expectedResponseAt: Date | null): Promise<string[]> {
+    const cfg = await this.getFormConfig();
+    const elements = cfg[kind] ?? DEFAULT_ELEMENTS;
+    const byKey = new Map<string, unknown>();
+    for (const f of Array.isArray(fields) ? fields : []) {
+      if (f && typeof f === 'object' && 'key' in (f as object)) byKey.set(String((f as { key: unknown }).key), (f as { value: unknown }).value);
+    }
+    const missing: string[] = [];
+    for (const el of elements) {
+      if (!el.required) continue;
+      if (el.type === 'date') { if (!expectedResponseAt) missing.push(el.label); continue; }
+      const v = byKey.get(el.id);
+      const filled = Array.isArray(v) ? v.length > 0 : String(v ?? '').trim().length > 0;
+      if (!filled) missing.push(el.label);
+    }
+    return missing;
+  }
+
   /** §R — publish a draft: it becomes visible to the DReps and can no longer be edited. Paid types
    *  go to PENDING_FEE (queued only once the fee verifies on-chain); free ones go straight to ACTIVE. */
   async publish(userId: string, id: string, feeTxHash?: string | null) {
@@ -331,6 +351,11 @@ export class RequestsService {
     if (!r) throw new NotFoundException('request not found');
     if (r.submitterUserId !== userId) throw new ForbiddenException('not your request');
     if (r.status !== 'DRAFT') throw new BadRequestException('only a draft can be published');
+    // §R2 — a request may not enter the queue with its type's required fields still empty (e.g. after a
+    // board type-switch, or a required field added to the type after the draft was created). The
+    // submitter completes them (Edit) first. This is the hard gate; the New-only warning is the hint.
+    const missing = await this.missingRequiredLabels(r.kind, r.fields, r.expectedResponseAt);
+    if (missing.length) throw new BadRequestException(`Please complete the required field(s) before publishing: ${missing.join(', ')}`);
     const paid = !!r.type && r.type.priceAda > 0n;
     await this.prisma.request.update({
       where: { id },

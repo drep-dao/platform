@@ -344,7 +344,7 @@ function LinkedProposal({ r, isBoard, onChanged }: { r: RequestView; isBoard: bo
             <button disabled={busy} onClick={() => setEditing(false)} className="rounded-md border border-neutral-300 px-2.5 py-1 font-medium hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800">{t('Cancel')}</button>
           </div>
         ) : (
-          <button onClick={openPicker} className="text-neutral-600 hover:underline dark:text-neutral-300">{t('Link an internal proposal (escalate to a vote)')}</button>
+          <button onClick={openPicker} className="text-neutral-600 hover:underline dark:text-neutral-300">{t('Escalate to a vote: link an internal proposal (board only — not the proposal-score field)')}</button>
         )
       ) : null}
       {err ? <p className="mt-1 text-rose-600">{err}</p> : null}
@@ -668,9 +668,11 @@ function ScoreField({ value, onChange }: { value: string; onChange: (v: string) 
 /** §R2 — one input in the submit form, rendered from its configured element definition. */
 export function DynamicField({ el, value, onChange }: { el: RequestFormElement; value: string | LinkValue[]; onChange: (v: string | LinkValue[]) => void }) {
   const t = useT();
+  const emptyReq = !!el.required && !isFilled(value);
   return (
     <div>
-      <span className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">{el.label}{el.required ? ' *' : ''}</span>
+      <span className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">{el.label}{el.required ? ' *' : ''}{emptyReq ? <span className="ml-1 font-normal text-rose-600 dark:text-rose-400">— {t('required, still empty')}</span> : null}</span>
+      <div className={emptyReq ? 'rounded-md ring-1 ring-rose-400 dark:ring-rose-700' : ''}>
       {el.type === 'markdown' ? (
         <MarkdownEditor value={(value as string) ?? ''} onChange={(v) => onChange(v)} title={el.label} minRows={el.size === 'large' ? 8 : 4} placeholder={t('Describe your request… (supports **bold**, *italics*, ## headings, lists, [links](https://…))')} />
       ) : el.type === 'select' ? (
@@ -687,6 +689,7 @@ export function DynamicField({ el, value, onChange }: { el: RequestFormElement; 
       ) : (
         <input value={(value as string) ?? ''} onChange={(e) => onChange(e.target.value)} className="w-full rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-sm dark:border-neutral-700 dark:bg-neutral-900" />
       )}
+      </div>
     </div>
   );
 }
@@ -909,6 +912,12 @@ function SubmitRequestForm({ editId, onDone }: { editId: string | null; onDone: 
   const setVal = (id: string, v: string | LinkValue[]) => setValues((s) => ({ ...s, [id]: v }));
 
   const missingRequired = elements.some((el) => el.required && !isFilled(values[el.id]));
+  // §R2 — the required fields still empty (Title included), listed at the top so the submitter sees
+  // exactly what to complete before publishing. Required fields come from the Request formatter.
+  const missingLabels = [
+    ...(title.trim().length < 4 ? [t('Title')] : []),
+    ...elements.filter((el) => el.required && !isFilled(values[el.id])).map((el) => el.label),
+  ];
   const canSubmit = title.trim().length >= 4 && !missingRequired;
 
   const save = async () => {
@@ -931,6 +940,14 @@ function SubmitRequestForm({ editId, onDone }: { editId: string | null; onDone: 
       <h3 className="font-medium">{editId ? t('Edit draft') : t('New request')}</h3>
       <p className="mt-1 text-xs text-neutral-500">{t('Describe what you are asking the DReps for. It is saved as a draft you can keep editing until you publish it.')}</p>
       <div className="mt-3 space-y-3">
+        {missingLabels.length ? (
+          <div className="rounded-md border border-rose-300 bg-rose-50/70 p-3 dark:border-rose-900 dark:bg-rose-950/30">
+            <p className="text-sm font-medium text-rose-700 dark:text-rose-300">{t('Still missing — fill these before you can publish')}</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-rose-700 dark:text-rose-300">
+              {missingLabels.map((l, i) => <li key={i}>{l}</li>)}
+            </ul>
+          </div>
+        ) : null}
         <label className="block text-sm">
           <span className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">{t('Request type')}</span>
           <select value={kind} onChange={(e) => setKind(e.target.value)} className="w-full max-w-md rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-sm dark:border-neutral-700 dark:bg-neutral-900">

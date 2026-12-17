@@ -95,6 +95,21 @@ function MeetingAttachmentView({ docId, a, autoShow }: { docId: string; a: Meeti
     finally { setPdfBusy(false); }
   }, [docId, a.id, t]);
   const closePdf = () => setPdfUrl((u) => { if (u) URL.revokeObjectURL(u); return null; });
+  // Android Chrome does not render a PDF inside an <iframe> (iOS Safari + desktop do), so offer a
+  // "Open PDF" that opens it as a full page in a new tab — which Android's PDF viewer handles. Falls
+  // back to a download if the new tab is blocked.
+  const openInNewTab = async () => {
+    setPdfBusy(true); setPdfError(null);
+    try {
+      const f = await meetingNotesApi.attachmentFile(docId, a.id);
+      const blob = await (await fetch(f.dataUrl)).blob();
+      const url = URL.createObjectURL(blob);
+      const w = window.open(url, '_blank');
+      if (!w) { const el = document.createElement('a'); el.href = url; el.download = f.fileName || a.fileName || 'document.pdf'; el.click(); }
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch { setPdfError(t('could not open the PDF')); }
+    finally { setPdfBusy(false); }
+  };
   useEffect(() => {
     if (autoShow && canEmbed) void openPdf();
     return () => setPdfUrl((u) => { if (u) URL.revokeObjectURL(u); return null; });
@@ -115,6 +130,7 @@ function MeetingAttachmentView({ docId, a, autoShow }: { docId: string; a: Meeti
               {pdfBusy ? t('Opening…') : pdfUrl ? t('Hide PDF') : t('View PDF')}
             </button>
           ) : null}
+          {canEmbed ? <button onClick={() => void openInNewTab()} disabled={pdfBusy} className="text-xs text-emerald-700 hover:underline disabled:opacity-50 dark:text-emerald-400">{t('Open PDF ↗')}</button> : null}
           {a.hasFile ? <button onClick={download} className="text-xs text-emerald-700 hover:underline dark:text-emerald-400">{t('Download')}</button> : null}
           {readable ? <button onClick={() => setShowText((v) => !v)} className="text-xs text-neutral-500 hover:underline">{showText ? t('Hide text') : t('View text')}</button> : null}
         </span>
@@ -123,6 +139,7 @@ function MeetingAttachmentView({ docId, a, autoShow }: { docId: string; a: Meeti
       {pdfUrl ? (
         <div className="mt-2">
           <iframe src={pdfUrl} title={a.fileName || a.title || 'PDF'} className="h-[75vh] w-full rounded border border-neutral-200 dark:border-neutral-800" />
+          <p className="mt-1 text-[11px] text-neutral-400">{t('Nothing above? Some phones can’t show a PDF inline — tap “Open PDF ↗” to view it in a new tab, or “Download”.')}</p>
         </div>
       ) : null}
       {showText && a.extractedText ? (
@@ -156,7 +173,9 @@ function MeetingDocDetailView({ id, onBack }: { id: string; onBack: () => void }
   // (the Library's `meetingnotes`, or a group's `g:<key>:documents`) + the doc id.
   const copyLink = async () => {
     const view = get('view') || 'meetingnotes';
-    const url = `${window.location.origin}${window.location.pathname}?view=${view}&doc=${id}`;
+    // Encode the view so a group link's colons (g:key:documents) become %3A — chat apps then linkify
+    // the whole URL instead of truncating it at the colon (seen on some Android clients).
+    const url = `${window.location.origin}${window.location.pathname}?view=${encodeURIComponent(view)}&doc=${id}`;
     try { await navigator.clipboard.writeText(url); } catch { /* clipboard unavailable */ }
     setCopied(true); setTimeout(() => setCopied(false), 2500);
   };

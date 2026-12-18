@@ -23,7 +23,8 @@ const STAGES = [
 // A governance Council runs a continuous cycle rather than budgeted rounds.
 const GOV_FLOW = ['Join', 'Propose', 'Vote', 'Act'];
 
-export function PublicLanding({ onConnect, onExplore, onOpenVote, onOpenGroupVote, onOpenScore }: { onConnect: () => void; onExplore: () => void; onOpenVote?: (id: string) => void; onOpenGroupVote?: (groupKey: string, id: string) => void; onOpenScore?: () => void }) {
+export function PublicLanding({ onConnect, onExplore, onOpenVote, onOpenGroupVote, onOpenScore, onOpenView }: { onConnect: () => void; onExplore: () => void; onOpenVote?: (id: string) => void; onOpenGroupVote?: (groupKey: string, id: string) => void; onOpenScore?: () => void; onOpenView?: (view: string) => void }) {
+  const go = (view: string) => (onOpenView ? () => onOpenView(view) : undefined);
   const { t } = usePrefs();
   const [data, setData] = useState<PublicOverview | null>(null);
   const [events, setEvents] = useState<ScheduledEvent[]>([]);
@@ -111,13 +112,13 @@ export function PublicLanding({ onConnect, onExplore, onOpenVote, onOpenGroupVot
         {governance ? (
           <>
             <Tile loading={!data} bg="#0e7a4b" label={t('Voting DReps')} big={`${data?.members.votingDReps ?? 0}`}
-              sub={data?.admissionOpen ? t('Open admission — join freely') : t('Board-gated admission')} />
+              sub={data?.admissionOpen ? t('Open admission — join freely') : t('Board-gated admission')} onClick={go('votingpower')} />
             <Tile loading={!data} bg="#0e6f73" label={t('Governance proposals')} big={`${data?.internalProposals.total ?? 0}`}
-              sub={`${data?.internalProposals.passed ?? 0} ${t('passed')} · ${data?.internalProposals.active ?? 0} ${t('in voting')}`} />
+              sub={`${data?.internalProposals.passed ?? 0} ${t('passed')} · ${data?.internalProposals.active ?? 0} ${t('in voting')}`} onClick={go('internal')} />
             <Tile loading={!data} bg="#4f8f2f" label={t('Requests')} big={`${data?.requests?.total ?? 0}`}
-              sub={`${data?.requests?.new ?? 0} ${t('new')} · ${data?.requests?.accepted ?? 0} ${t('accepted')} · ${data?.requests?.complete ?? 0} ${t('complete')}`} />
-            <Tile loading={!data} bg="#173a2a" label={t('Governance')} big={data?.admissionOpen ? t('Open') : t('Gated')}
-              sub={data?.admissionOpen ? t('Any registered DRep can join & vote') : t('Any registered DRep can apply to become a member')} />
+              sub={`${data?.requests?.new ?? 0} ${t('new')} · ${data?.requests?.accepted ?? 0} ${t('accepted')} · ${data?.requests?.complete ?? 0} ${t('complete')}`} onClick={go('requests')} />
+            <Tile loading={!data} bg="#173a2a" label={t('Treasury')} big={ada(data?.treasuryBalanceAda)}
+              sub={t('On-chain, live')} onClick={go('treasury')} />
           </>
         ) : (
           <>
@@ -525,9 +526,9 @@ function ScoreCardIcon() {
   );
 }
 
-function Tile({ bg, label, big, sub, loading }: { bg: string; label: string; big: string; sub: string; loading?: boolean }) {
-  return (
-    <div className="flex min-h-[118px] flex-col justify-between rounded-2xl p-4 text-white" style={{ backgroundColor: bg }}>
+function Tile({ bg, label, big, sub, loading, onClick }: { bg: string; label: string; big: string; sub: string; loading?: boolean; onClick?: () => void }) {
+  const inner = (
+    <>
       <div className="text-[12.5px] opacity-90">{label}</div>
       <div>
         {loading ? (
@@ -544,6 +545,16 @@ function Tile({ bg, label, big, sub, loading }: { bg: string; label: string; big
           </>
         )}
       </div>
-    </div>
+    </>
+  );
+  const common = 'flex min-h-[118px] flex-col justify-between rounded-2xl p-4 text-white';
+  // A tile that navigates somewhere becomes a button (hover lift + focus ring); the rest stay plain.
+  return onClick ? (
+    <button type="button" onClick={onClick} style={{ backgroundColor: bg }}
+      className={`${common} text-left transition hover:brightness-110 hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70`}>
+      {inner}
+    </button>
+  ) : (
+    <div className={common} style={{ backgroundColor: bg }}>{inner}</div>
   );
 }

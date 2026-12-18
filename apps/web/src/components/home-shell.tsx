@@ -350,7 +350,7 @@ export function HomeShell() {
           ) : pubView === 'requests' ? (
             <RequestsSection />
           ) : (
-            <PublicLanding onConnect={() => setWalletOpen(true)} onExplore={() => setView('members')} onOpenScore={SCORE_ENABLED ? () => setView("proposalchecker") : undefined} onOpenVote={(id) => setParams({ view: 'internal', ip: id, tab: null, round: null, proposal: null, expert: null, doc: null, gp: null })} onOpenGroupVote={(key, id) => setParams({ view: `g:${key}:proposals`, gp: id, tab: null, round: null, proposal: null, expert: null, doc: null, ip: null })} />
+            <PublicLanding onConnect={() => setWalletOpen(true)} onExplore={() => setView('members')} onOpenScore={SCORE_ENABLED ? () => setView("proposalchecker") : undefined} onOpenVote={(id) => setParams({ view: 'internal', ip: id, tab: null, round: null, proposal: null, expert: null, doc: null, gp: null })} onOpenGroupVote={(key, id) => setParams({ view: `g:${key}:proposals`, gp: id, tab: null, round: null, proposal: null, expert: null, doc: null, ip: null })} onOpenView={(v) => setView(v as View)} />
           )}
         </main>
 
@@ -412,7 +412,7 @@ export function HomeShell() {
         {groupMatch ? (
           groupMatch[2] === 'members' ? <GroupMembers groupKey={groupMatch[1]} /> : groupMatch[2] === 'documents' ? <GroupDocuments groupKey={groupMatch[1]} /> : groupMatch[2] === 'docmanage' ? <GroupDocuments groupKey={groupMatch[1]} manage /> : <GroupProposals groupKey={groupMatch[1]} />
         ) : view === 'landing' ? (
-          <PublicLanding onConnect={() => setView('me')} onExplore={() => setView('members')} onOpenScore={SCORE_ENABLED ? () => setView("proposalchecker") : undefined} onOpenVote={(id) => setParams({ view: 'internal', ip: id, tab: null, round: null, proposal: null, expert: null, doc: null, gp: null })} onOpenGroupVote={(key, id) => setParams({ view: `g:${key}:proposals`, gp: id, tab: null, round: null, proposal: null, expert: null, doc: null, ip: null })} />
+          <PublicLanding onConnect={() => setView('me')} onExplore={() => setView('members')} onOpenScore={SCORE_ENABLED ? () => setView("proposalchecker") : undefined} onOpenVote={(id) => setParams({ view: 'internal', ip: id, tab: null, round: null, proposal: null, expert: null, doc: null, gp: null })} onOpenGroupVote={(key, id) => setParams({ view: `g:${key}:proposals`, gp: id, tab: null, round: null, proposal: null, expert: null, doc: null, ip: null })} onOpenView={(v) => setView(v as View)} />
         ) : view === 'overview' ? (
           <DaoOverview />
         ) : view === 'submitters' ? (
